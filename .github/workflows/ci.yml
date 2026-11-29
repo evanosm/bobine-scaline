@@ -17,7 +17,7 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     env:
-      SDK_COMMIT: a8352a65f7aeb48f3e35c184bbd62241eafefe27
+      SDK_COMMIT: 955d48fdd9154c6d3626ba6711012f8ee803473f
       SCALINE_REQUIRE_GPU: "1"
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
