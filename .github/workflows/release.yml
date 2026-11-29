@@ -82,7 +82,7 @@ jobs:
     permissions:
       contents: write
     env:
-      SDK_COMMIT: 955d48fdd9154c6d3626ba6711012f8ee803473f
+      SDK_COMMIT: c806d878d3ac1337cc761be0fe333f1340002816
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: evanosm/bobine-plugin-sdk
-          ref: 955d48fdd9154c6d3626ba6711012f8ee803473f
+          ref: c806d878d3ac1337cc761be0fe333f1340002816
           path: bobine-plugin-sdk
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

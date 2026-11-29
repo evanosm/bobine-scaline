@@ -14,7 +14,7 @@
   "version": "1.2.1",
   "api": "1",
   "engines": {
-    "bobine": ">=0.7.0"
+    "bobine": ">=0.7.1"
   },
   "permissions": ["project:read", "project:write", "media:frames", "native:worker", "cloud:render"],
   "contributes": {
