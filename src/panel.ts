@@ -95,7 +95,8 @@ const LABELS: [string, TextKey][] = [
   ["result-title", "result"],
   ["job-title", "jobTitle"],
   ["job-cancel", "jobCancel"],
-  ["cloud-run", "cloudRun"],
+  ["local-title", "localTitle"],
+  ["cloud-title", "cloudTitle"],
   ["job-local", "jobLocal"],
   ["confirm-no", "cancelConfirmNo"],
   ["retry-run", "retryRun"],
@@ -158,6 +159,7 @@ const widthEl = $<HTMLInputElement>("width");
 const dedupeEl = $<HTMLInputElement>("dedupe");
 const cutsEl = $<HTMLInputElement>("cuts");
 const runEl = $<HTMLButtonElement>("run");
+const runTitleEl = $<HTMLElement>("run-title");
 const hintEl = $<HTMLElement>("hint");
 const canvas = $<HTMLCanvasElement>("thumb");
 
@@ -457,7 +459,7 @@ function draw(): void {
 
   // Bouton et raison d'un refus.
   const reason = blocker(o, facts);
-  runEl.textContent =
+  runTitleEl.textContent =
     o.action === "upscale"
       ? say("runUpscale", { size: size(result.out.width, result.out.height) })
       : o.action === "slowmo"
@@ -520,7 +522,9 @@ function scheduleCloudEstimate(): void {
   }, 500);
 }
 
-const localSummaryEl = $<HTMLElement>("local-summary");
+const choicesEl = $<HTMLElement>("choices");
+const localMetaEl = $<HTMLElement>("local-meta");
+const cloudMetaEl = $<HTMLElement>("cloud-meta");
 const cloudTextEl = $<HTMLElement>("cloud-text");
 const cloudRunEl = $<HTMLButtonElement>("cloud-run");
 /** Minimum débité annoncé par l'estimation montrée (envoyé avec la demande de rendu cloud). */
@@ -547,19 +551,21 @@ function drawCloud(
   shownMinCredits = offer.state === "ready" ? minCredits(offer.estimate) : MIN_CREDITS;
   // Réglages refusés même en local : le cloud n'a rien à proposer de plus.
   const shown = choice.shown && !refused;
-  cloudTextEl.hidden = !shown;
   cloudRunEl.hidden = !shown;
-  localSummaryEl.hidden = !shown || localSeconds === null;
-  if (localSeconds !== null) {
-    localSummaryEl.textContent = say("localSummary", { time: formatDuration(localSeconds) });
-  }
+  choicesEl.toggleAttribute("data-single", !shown);
+  // Phrase complète d'un refus sous les boutons ; la ligne de méta du bouton n'en dit que la raison courte.
+  cloudTextEl.hidden = !shown || !choice.note;
   cloudTextEl.textContent = say(choice.text, choice.values);
+  localMetaEl.textContent =
+    localSeconds === null
+      ? say("localMetaFree")
+      : say("localMeta", { time: formatDuration(localSeconds) });
+  cloudMetaEl.textContent = say(choice.meta, choice.values);
   cloudRunEl.disabled = busy || !choice.enabled;
-  cloudRunEl.title = wait > 0 ? say("cloudCooldown", { seconds: wait }) : "";
-  // Mis en avant : le cloud prend l'allure du bouton principal, le local passe en second.
+  // Mis en avant : le choix recommandé est plein, l'autre sur surface opaque.
   const prominent = shown && choice.prominent;
-  runEl.className = prominent ? "secondary" : "primary";
-  cloudRunEl.className = prominent ? "primary" : "secondary";
+  cloudRunEl.toggleAttribute("data-primary", prominent);
+  runEl.toggleAttribute("data-primary", !prominent);
   // Décompte de l'attente après une annulation, une fois par seconde.
   clearTimeout(cooldownTimer);
   if (wait > 0) cooldownTimer = setTimeout(draw, 1000);

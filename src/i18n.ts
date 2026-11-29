@@ -196,16 +196,15 @@ const TEXTS = {
   jobPercent: { fr: "{percent} %", en: "{percent}%" },
   jobLeft: { fr: "{percent} % · encore {time} environ", en: "{percent}% · about {time} left" },
   // Rendu dans le cloud.
-  cloudRun: { fr: "Rendre dans le cloud", en: "Render in the cloud" },
-  localSummary: {
-    fr: "Sur cette machine : environ {time}",
-    en: "On this computer: about {time}",
-  },
-  cloudSummary: {
-    fr: "Dans le cloud : environ {time}, {credits} crédits",
-    en: "In the cloud: about {time}, {credits} credits",
-  },
-  cloudMeasuring: { fr: "Dans le cloud : calcul du prix…", en: "In the cloud: pricing…" },
+  // Les deux boutons de choix du pied : titre, puis une ligne de méta (temps et prix).
+  localTitle: { fr: "Sur ma machine", en: "On my computer" },
+  cloudTitle: { fr: "Dans le cloud", en: "In the cloud" },
+  localMeta: { fr: "≈ {time} · gratuit", en: "≈ {time} · free" },
+  localMetaFree: { fr: "Gratuit", en: "Free" },
+  cloudMeta: { fr: "≈ {time} · {credits} crédits", en: "≈ {time} · {credits} credits" },
+  cloudMetaMeasuring: { fr: "Calcul du prix…", en: "Pricing…" },
+  cloudMetaWait: { fr: "Disponible dans {seconds} s", en: "Available in {seconds} s" },
+  cloudMetaRefused: { fr: "Indisponible", en: "Unavailable" },
   cloudSignedOut: {
     fr: "Connecte-toi dans Bobine pour rendre dans le cloud.",
     en: "Sign in to Bobine to render in the cloud.",
@@ -306,6 +305,10 @@ const TEXTS = {
   cloudFailedKept: {
     fr: "Le rendu dans le cloud a échoué ({message}). Les crédits débités ne sont pas rendus.",
     en: "The cloud render failed ({message}). The credits charged are not refunded.",
+  },
+  cloudNotApplied: {
+    fr: "Le rendu est prêt dans tes médias ({name}), mais le clip n'a pas pu être remplacé ({message}). Glisse-le à sa place.",
+    en: "The render is ready in your media ({name}), but the clip could not be replaced ({message}). Drag it into place.",
   },
   cloudCredits: {
     fr: " {credits} crédits débités.",

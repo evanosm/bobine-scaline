@@ -186,11 +186,16 @@ export type CloudOffer =
   | { state: "blocked"; text: TextKey }
   | { state: "ready"; estimate: CloudEstimate };
 
-/** Second choix du panneau : visible ?, mis en avant ?, bouton actif ?, et sa ligne de texte. */
+/**
+ * Second choix du panneau : visible ?, mis en avant ?, bouton actif ?, sa ligne de méta (courte, dans
+ * le bouton) et `text` : la phrase complète, montrée sous les boutons seulement si `note`.
+ */
 export type CloudChoice = {
   shown: boolean;
   prominent: boolean;
   enabled: boolean;
+  meta: TextKey;
+  note: boolean;
   text: TextKey;
   values: Record<string, string | number>;
 };
@@ -207,12 +212,19 @@ export function cloudChoice(
   cooldown = 0,
 ): CloudChoice {
   const prominent = preferCloud(local.seconds, local.software);
-  const base = { shown: true, prominent, enabled: false, values: {} };
+  const base = {
+    shown: true,
+    prominent,
+    enabled: false,
+    meta: "cloudMetaRefused" as TextKey,
+    note: true,
+    values: {},
+  };
   switch (offer.state) {
     case "unsupported":
-      return { ...base, shown: false, prominent: false, text: "cloudUnavailable" };
+      return { ...base, shown: false, prominent: false, note: false, text: "cloudUnavailable" };
     case "measuring":
-      return { ...base, text: "cloudMeasuring" };
+      return { ...base, meta: "cloudMetaMeasuring", note: false, text: "cloudMetaMeasuring" };
     case "error":
       return { ...base, text: "cloudUnavailable" };
     case "blocked":
@@ -220,13 +232,21 @@ export function cloudChoice(
   }
   const e = offer.estimate;
   if (e.available && cooldown > 0) {
-    return { ...base, text: "cloudCooldown", values: { seconds: cooldown } };
+    return {
+      ...base,
+      meta: "cloudMetaWait",
+      note: false,
+      text: "cloudMetaWait",
+      values: { seconds: cooldown },
+    };
   }
   if (e.available) {
     return {
       ...base,
       enabled: true,
-      text: "cloudSummary",
+      meta: "cloudMeta",
+      note: false,
+      text: "cloudMeta",
       values: { time: format.duration(e.eta_s), credits: format.count(e.credits) },
     };
   }

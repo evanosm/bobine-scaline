@@ -22,10 +22,13 @@
   --text-lg: 15px;
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* Champs : un voile du texte, juste assez pour se détacher du fond (clair comme sombre). */
-  --field: color-mix(in oklab, var(--color-fg, #eee) 7%, transparent);
-  --field-hover: color-mix(in oklab, var(--color-fg, #eee) 11%, transparent);
-  --hairline: color-mix(in oklab, var(--color-fg, #eee) 9%, transparent);
+  /* Champs : mélange OPAQUE du texte et du fond (jamais un voile transparent), clair comme sombre. */
+  --field: color-mix(in oklab, var(--color-fg, #eee) 9%, var(--color-bg, #141414));
+  --field-hover: color-mix(in oklab, var(--color-fg, #eee) 14%, var(--color-bg, #141414));
+  --hairline: color-mix(in oklab, var(--color-fg, #eee) 16%, var(--color-bg, #141414));
+  --choice-bg: color-mix(in oklab, var(--color-fg, #eee) 10%, var(--color-bg, #141414));
+  --choice-bg-hover: color-mix(in oklab, var(--color-fg, #eee) 15%, var(--color-bg, #141414));
+  --choice-line: color-mix(in oklab, var(--color-fg, #eee) 24%, var(--color-bg, #141414));
   color-scheme: dark;
 }
 
@@ -546,9 +549,98 @@ body {
   display: none;
 }
 
+/* Choix du rendu : deux boutons côte à côte, une colonne si le pied est étroit. */
+.run {
+  container-type: inline-size;
+}
+
+.run-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.choices[data-single] {
+  grid-template-columns: 1fr;
+}
+
+@container (max-width: 303px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  align-content: center;
+  column-gap: 6px;
+  row-gap: 1px;
+  min-height: 44px;
+  padding: 6px var(--space-3);
+  border: 1px solid var(--choice-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--choice-bg);
+  color: var(--color-fg, #eee);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.choice:hover:not(:disabled) {
+  background: var(--choice-bg-hover);
+}
+
+.choice:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Le choix recommandé : plein, couleur d'accent. */
+.choice[data-primary] {
+  border-color: transparent;
+  background: var(--color-accent-solid, #e5484d);
+  color: var(--color-accent-fg, #fff);
+}
+
+.choice[data-primary]:hover:not(:disabled) {
+  background: var(--color-accent-solid, #e5484d);
+  filter: brightness(1.08);
+}
+
+.choice-icon {
+  flex: none;
+}
+
+.choice-title {
+  font-weight: 600;
+}
+
+.choice-meta {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
+.panel .choice:disabled {
+  opacity: 0.6;
+}
+
 /* ── Cloud ──────────────────────────────────────────────────────────────── */
 .cloud-text {
-  margin: var(--space-2) 0 0;
+  margin: 0;
   color: var(--color-fg-muted, #999);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
@@ -631,12 +723,14 @@ body {
   .frame canvas,
   .primary,
   .secondary,
+  .choice,
   .job-fill,
   .switch input::after,
   .advanced summary::before {
     transition: none;
   }
-  .primary:active:not(:disabled) {
+  .primary:active:not(:disabled),
+  .choice:active:not(:disabled) {
     transform: none;
   }
   /* Sans mouvement : un trait fixe, à moitié visible. */

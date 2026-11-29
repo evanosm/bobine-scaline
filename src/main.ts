@@ -268,7 +268,18 @@ async function runCloud(
       replaceClipMedia(found.clip.id, done.media, done.source_in),
       ...text.extra(found.clip.id),
     ];
-    const { applied } = await bobine.project.propose({ label: text.label, commands });
+    // Le rendu est payé et importé : un refus du remplacement n'est pas un échec du cloud.
+    let applied = false;
+    try {
+      ({ applied } = await bobine.project.propose({ label: text.label, commands }));
+    } catch (error) {
+      console.error("cloud render not applied", error);
+      const message = error instanceof Error ? error.message : String(error);
+      return bobine.ui.notify(
+        "error",
+        say("cloudNotApplied", { name: name || done.media, message: message.slice(0, 120) }),
+      );
+    }
     await bobine.ui.notify(
       applied ? "ok" : "info",
       applied

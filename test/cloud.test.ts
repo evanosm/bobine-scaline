@@ -156,7 +156,8 @@ describe("choix entre local et cloud", () => {
 
   it("annonce la durée et le prix du cloud", () => {
     const choice = cloudChoice(ready(), { seconds: 7800, software: false }, format);
-    expect(choice.text).toBe("cloudSummary");
+    expect(choice.text).toBe("cloudMeta");
+    expect(choice).toMatchObject({ meta: "cloudMeta", note: false });
     expect(choice.values).toEqual({ time: "360 s", credits: "150" });
   });
 
@@ -170,7 +171,12 @@ describe("choix entre local et cloud", () => {
 
   it("désactive le bouton pendant l'estimation", () => {
     const choice = cloudChoice({ state: "measuring" }, { seconds: 10, software: false }, format);
-    expect(choice).toMatchObject({ shown: true, enabled: false, text: "cloudMeasuring" });
+    expect(choice).toMatchObject({
+      shown: true,
+      enabled: false,
+      text: "cloudMetaMeasuring",
+      note: false,
+    });
   });
 });
 
@@ -189,7 +195,13 @@ describe("refus du cloud", () => {
       { seconds: 7800, software: false },
       format,
     );
-    expect(choice).toMatchObject({ shown: true, enabled: false, text });
+    expect(choice).toMatchObject({
+      shown: true,
+      enabled: false,
+      text,
+      note: true,
+      meta: "cloudMetaRefused",
+    });
   });
 
   it("dit combien de crédits il faut et combien il en reste", () => {
@@ -448,7 +460,8 @@ describe("aucune machine libre et attente après une annulation", () => {
     const choice = cloudChoice(ready(), { seconds: 7800, software: false }, format, 12);
     expect(choice).toMatchObject({
       enabled: false,
-      text: "cloudCooldown",
+      text: "cloudMetaWait",
+      meta: "cloudMetaWait",
       values: { seconds: 12 },
     });
     expect(cloudChoice(ready(), { seconds: 7800, software: false }, format, 0).enabled).toBe(true);
