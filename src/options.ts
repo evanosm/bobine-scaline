@@ -1,7 +1,8 @@
 // Réglages d'un rendu, préréglages et descriptif du résultat (fonctions pures, testées). Une même
 // forme sert aux commandes (réglages de « Mes extensions ») et au panneau (clip sélectionné).
-import type { Clip, MediaInfo, Rational, Sequence } from "@bobine/plugin-sdk";
-import { fpsOf, frameSize, seconds, targetRate, upscaleTo } from "./model";
+import type { Clip, MediaInfo, PluginCommand, Rational, Sequence } from "@bobine/plugin-sdk";
+import { type CloudPhase, PHASES } from "./cloud";
+import { fpsOf, frameSize, seconds, speedRate, targetRate, upscaleTo } from "./model";
 
 /** Ce que fait le rendu : cadence plus haute à vitesse égale, ralenti, ou agrandissement. */
 export type Action = "framerate" | "slowmo" | "upscale";
@@ -43,7 +44,7 @@ export type Facts = {
 };
 
 export function factsOf(clip: Clip, info: MediaInfo, sequence: Sequence): Facts {
-  const speed = clip.props.speed?.rate ?? 1;
+  const speed = speedRate(clip);
   const clipSeconds = seconds(clip.duration);
   return {
     rate: info.fps,
@@ -198,14 +199,21 @@ export type Job = {
   started: number;
   /** Annulation demandée, en attente de l'arrêt du programme natif. */
   cancelling: boolean;
+  /** Rendu dans le cloud : phase, temps restant annoncé par Bobine et instant de l'annonce (ms). */
+  cloud?: CloudState;
 };
+
+export type CloudState = { phase: CloudPhase; eta_s: number | null; at: number };
 
 /** Messages entre le panneau et la logique (`bobine.post`). */
 export type PanelMessage =
   | { type: "hello" }
   | { type: "run"; clip: string; options: Options }
+  /** Rendu dans le cloud ; `consent` : l'utilisateur vient d'accepter l'envoi du clip. */
+  | { type: "cloud"; clip: string; options: Options; consent: boolean }
   | { type: "cancel" }
-  | { type: "status"; busy: boolean; job: Job | null };
+  /** `consented` : l'envoi au cloud a déjà été accepté (pendant cette session de Bobine). */
+  | { type: "status"; busy: boolean; job: Job | null; consented: boolean };
 
 export function asPanelMessage(data: unknown): PanelMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -213,10 +221,18 @@ export function asPanelMessage(data: unknown): PanelMessage | null {
   if (m.type === "hello") return { type: "hello" };
   if (m.type === "cancel") return { type: "cancel" };
   if (m.type === "status" && typeof m.busy === "boolean") {
-    return { type: "status", busy: m.busy, job: isJob(m.job) ? m.job : null };
+    return {
+      type: "status",
+      busy: m.busy,
+      job: isJob(m.job) ? m.job : null,
+      consented: m.consented === true,
+    };
   }
   if (m.type === "run" && typeof m.clip === "string" && isOptions(m.options)) {
     return { type: "run", clip: m.clip, options: m.options };
+  }
+  if (m.type === "cloud" && typeof m.clip === "string" && isOptions(m.options)) {
+    return { type: "cloud", clip: m.clip, options: m.options, consent: m.consent === true };
   }
   return null;
 }
@@ -230,12 +246,28 @@ function isJob(value: unknown): value is Job {
     typeof j.label === "string" &&
     (j.progress === null || (typeof j.progress === "number" && Number.isFinite(j.progress))) &&
     typeof j.started === "number" &&
-    typeof j.cancelling === "boolean"
+    typeof j.cancelling === "boolean" &&
+    (j.cloud === undefined || isCloudState(j.cloud))
+  );
+}
+
+function isCloudState(value: unknown): value is CloudState {
+  if (typeof value !== "object" || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    PHASES.includes(c.phase as CloudPhase) &&
+    (c.eta_s === null || (typeof c.eta_s === "number" && Number.isFinite(c.eta_s))) &&
+    typeof c.at === "number"
   );
 }
 
 /** Temps restant (secondes) d'après le temps écoulé et la progression ; `null` trop tôt pour le dire. */
 export function remaining(job: Job, now: number): number | null {
+  // Cloud : Bobine annonce le temps restant (file comprise), décompté depuis l'annonce.
+  if (job.cloud) {
+    if (job.cloud.eta_s === null) return null;
+    return Math.max(0, job.cloud.eta_s - (now - job.cloud.at) / 1000);
+  }
   if (job.progress === null || job.progress < 0.02) return null;
   const elapsed = (now - job.started) / 1000;
   return (elapsed * (1 - job.progress)) / job.progress;
@@ -255,4 +287,16 @@ function isOptions(value: unknown): value is Options {
     typeof o.dedupe === "boolean" &&
     typeof o.cuts === "boolean"
   );
+}
+
+/**
+ * Commandes posées après `ReplaceClipMedia` (rendu local ou cloud). Ralenti : même matière lue
+ * `factor` fois moins vite, le clip s'allonge (ripple : les clips suivants se décalent au lieu de
+ * couper le ralenti).
+ */
+export function speedCommands(clip: string, speed: number, o: Options): PluginCommand[] {
+  if (o.action !== "slowmo") return [];
+  return [
+    { type: "SetClipSpeed", clips: [clip], rate: speed / o.factor, ripple: true } as PluginCommand,
+  ];
 }

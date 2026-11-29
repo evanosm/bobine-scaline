@@ -4,6 +4,8 @@
 // (`ReplaceClipMedia`) ; l'utilisateur applique ou annule, l'original reste dans le projet.
 // Les rendus partent des commandes (réglages de « Mes extensions ») ou du panneau (message `run`
 // pour le clip qu'il montre) : c'est toujours la logique qui rend, le panneau peut se fermer.
+// Rendu dans le cloud (message `cloud` du panneau seulement) : Bobine envoie le clip, suit la tâche
+// et importe le résultat (`cloud.render.*`), la logique le suit et propose le même remplacement.
 import {
   activeSequence,
   BobineError,
@@ -13,7 +15,17 @@ import {
   type Project,
   type Sequence,
 } from "@bobine/plugin-sdk";
-import { formatDuration, formatNumber, say, type TextKey } from "./i18n";
+import {
+  CloudCancelled,
+  CloudFailure,
+  type CloudRequest,
+  type CloudRun,
+  cloudHost,
+  cloudRequest,
+  reasonText,
+  runInCloud,
+} from "./cloud";
+import { formatCount, formatDuration, formatNumber, say, type TextKey } from "./i18n";
 import {
   chosenVideo,
   type Found,
@@ -26,6 +38,7 @@ import {
   newSourceIn,
   renderName,
   sourceRange,
+  speedRate,
 } from "./model";
 import { bobineHost, replaceClipMedia } from "./native";
 import {
@@ -36,6 +49,7 @@ import {
   outcome,
   type Job as PanelJob,
   sequenceWidth,
+  speedCommands,
 } from "./options";
 import { diskNeeded, estimate, type Job, render, secondsPerSource } from "./render";
 
@@ -49,6 +63,7 @@ export type Settings = {
 };
 
 const host = bobineHost(bobine);
+const cloud = cloudHost(bobine);
 
 async function settings(): Promise<Settings> {
   const s = await bobine.settings.get();
@@ -122,7 +137,7 @@ function publish(force = true): void {
   const now = Date.now();
   if (!force && now - lastPost < 250) return;
   lastPost = now;
-  void bobine.post({ type: "status", busy, job: current }).catch(() => undefined);
+  void bobine.post({ type: "status", busy, job: current, consented }).catch(() => undefined);
 }
 
 function setBusy(value: boolean, job: PanelJob | null = null): void {
@@ -132,10 +147,18 @@ function setBusy(value: boolean, job: PanelJob | null = null): void {
 }
 
 bobine.on("progress", ({ value }) => {
-  if (!current || value === null) return;
+  if (!current || current.cloud || value === null) return;
   current = { ...current, progress: value };
   publish(false);
 });
+
+/** Rendu cloud en cours (sa tâche s'annule par `cloud.render.cancel`). */
+let cloudRun: CloudRun | null = null;
+/**
+ * L'utilisateur a accepté l'envoi du clip au cloud. Gardé pendant la session de Bobine seulement :
+ * l'iframe isolée n'a aucun stockage durable.
+ */
+let consented = false;
 
 /** Bouton Annuler d'un panneau : le rendu s'arrête à l'étape suivante, le calcul natif tout de suite. */
 async function cancel(): Promise<void> {
@@ -143,7 +166,79 @@ async function cancel(): Promise<void> {
   signal.cancelled = true;
   current = { ...current, cancelling: true };
   publish();
-  await bobine.native.stop().catch(() => undefined);
+  if (cloudRun) await cloudRun.cancel();
+  else await bobine.native.stop().catch(() => undefined);
+}
+
+/** Refus de `cloud.render.start` (codes de Bobine ou du serveur) → message clair. */
+const CLOUD_ERRORS: Record<string, TextKey> = { busy: "cloudBusy" };
+
+async function explainCloud(error: unknown): Promise<void> {
+  if (error instanceof CloudCancelled) return bobine.ui.notify("info", say("cloudCancelled"));
+  if (error instanceof CloudFailure) {
+    const { message, refunded } = error.failed;
+    const text = say(refunded ? "cloudFailedRefunded" : "cloudFailedKept", {
+      message: message.slice(0, 80) || error.failed.code,
+    });
+    return bobine.ui.notify("error", text);
+  }
+  const code = error instanceof BobineError ? error.code : undefined;
+  await bobine.ui.notify("info", say((code && CLOUD_ERRORS[code]) || reasonText(code)));
+}
+
+/** Envoie le clip au cloud, suit la tâche, puis propose le remplacement (et la vitesse). */
+async function runCloud(
+  request: CloudRequest,
+  consent: boolean,
+  found: Found,
+  name: string,
+  text: { title: string; extra: (clip: string) => PluginCommand[]; label: string; done: string },
+): Promise<void> {
+  if (busy) return bobine.ui.notify("info", say("busy"));
+  // Le panneau demande l'accord avant le premier envoi ; sans lui, rien ne part.
+  if (consent) consented = true;
+  if (!consented) return publish();
+  signal = { cancelled: false };
+  setBusy(true, {
+    clip: found.clip.id,
+    name: name || found.clip.id,
+    label: text.title,
+    progress: null,
+    started: Date.now(),
+    cancelling: false,
+    cloud: { phase: "upload", eta_s: null, at: Date.now() },
+  });
+  const run = runInCloud(cloud, request, (p) => {
+    if (!current || current.cancelling) return;
+    current = {
+      ...current,
+      progress: p.progress,
+      cloud: { phase: p.phase, eta_s: p.eta_s, at: Date.now() },
+    };
+    publish(false);
+  });
+  cloudRun = run;
+  try {
+    const done = await run.done;
+    cloudRun = null;
+    setBusy(false);
+    const commands = [
+      replaceClipMedia(found.clip.id, done.media, done.source_in),
+      ...text.extra(found.clip.id),
+    ];
+    const { applied } = await bobine.project.propose({ label: text.label, commands });
+    await bobine.ui.notify(
+      applied ? "ok" : "info",
+      applied
+        ? text.done + say("cloudCredits", { credits: formatCount(done.credits) })
+        : say("cancelled"),
+    );
+  } catch (error) {
+    await explainCloud(error);
+  } finally {
+    cloudRun = null;
+    if (busy) setBusy(false);
+  }
 }
 
 /** Annonce la durée estimée, rend, puis propose le remplacement (et la vitesse). */
@@ -197,8 +292,15 @@ async function run(
   }
 }
 
-/** Lance le rendu `options` sur le clip de `t`, ou dit pourquoi ce n'est pas possible. */
-async function start(t: Target, options: Options): Promise<void> {
+/**
+ * Lance le rendu `options` sur le clip de `t`, sur la machine ou dans le cloud (`cloud` : accord
+ * que le panneau vient de recueillir, ou `false`), ou dit pourquoi ce n'est pas possible.
+ */
+async function start(
+  t: Target,
+  options: Options,
+  where: { cloud: false } | { cloud: true; consent: boolean } = { cloud: false },
+): Promise<void> {
   const { found, media } = t;
   const facts = factsOf(found.clip, media.info, t.sequence);
   const fps = formatNumber(facts.fps);
@@ -229,16 +331,34 @@ async function start(t: Target, options: Options): Promise<void> {
     cuts: options.cuts,
   };
   const model = options.model === "anime" ? "animation" : "photo";
-  const speed = found.clip.props.speed?.rate ?? 1;
+  const title = upscale
+    ? say("runUpscale", { size })
+    : slow
+      ? say("runSlowmo", { factor: formatNumber(options.factor) })
+      : say("runFramerate", { fps: fps2 });
+  const extra = (clip: string): PluginCommand[] =>
+    speedCommands(clip, speedRate(found.clip), options);
+  const label = upscale ? say("upscaleLabel") : slow ? say("slowmoLabel") : say("framerateLabel");
+  const done = upscale
+    ? say("upscaled", { size })
+    : slow
+      ? say("slowed", { factor: formatNumber(options.factor) })
+      : say("framerated", { fps: fps2 });
+  if (where.cloud) {
+    const request = cloudRequest(found.clip.id, options);
+    if ("blocked" in request) return bobine.ui.notify("info", say(request.blocked));
+    return runCloud(request, where.consent, found, fileName(media.path), {
+      title: `${title} · ${say("cloudTag")}`,
+      extra,
+      label,
+      done,
+    });
+  }
   return run(
     job,
     found,
     fileName(media.path),
-    upscale
-      ? say("runUpscale", { size })
-      : slow
-        ? say("runSlowmo", { factor: formatNumber(options.factor) })
-        : say("runFramerate", { fps: fps2 }),
+    title,
     (time, gpu, frames) =>
       upscale
         ? say("upscaleStart", {
@@ -250,25 +370,9 @@ async function start(t: Target, options: Options): Promise<void> {
             gpu,
           })
         : say("slowmoStart", { fps, fps2, frames, time, gpu }),
-    // Ralenti : même matière lue `factor` fois moins vite, le clip s'allonge (ripple : les clips
-    // suivants se décalent au lieu de couper le ralenti).
-    (clip) =>
-      slow
-        ? [
-            {
-              type: "SetClipSpeed",
-              clips: [clip],
-              rate: speed / options.factor,
-              ripple: true,
-            } as PluginCommand,
-          ]
-        : [],
-    upscale ? say("upscaleLabel") : slow ? say("slowmoLabel") : say("framerateLabel"),
-    upscale
-      ? say("upscaled", { size })
-      : slow
-        ? say("slowed", { factor: formatNumber(options.factor) })
-        : say("framerated", { fps: fps2 }),
+    extra,
+    label,
+    done,
   );
 }
 
@@ -302,10 +406,14 @@ bobine.on("message", (data) => {
   const message = asPanelMessage(data);
   if (message?.type === "hello") publish();
   if (message?.type === "cancel") void cancel();
-  if (message?.type !== "run") return;
+  if (message?.type !== "run" && message?.type !== "cloud") return;
   void (async () => {
     const t = await target(message.clip);
     if (!t) return;
-    await start(t, message.options);
+    await start(
+      t,
+      message.options,
+      message.type === "cloud" ? { cloud: true, consent: message.consent } : { cloud: false },
+    );
   })().catch((error: unknown) => console.error(error));
 });

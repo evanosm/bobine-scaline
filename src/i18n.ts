@@ -195,6 +195,95 @@ const TEXTS = {
   jobPreparing: { fr: "Préparation du GPU…", en: "Preparing the GPU…" },
   jobPercent: { fr: "{percent} %", en: "{percent}%" },
   jobLeft: { fr: "{percent} % · encore {time} environ", en: "{percent}% · about {time} left" },
+  // Rendu dans le cloud.
+  cloudRun: { fr: "Rendre dans le cloud", en: "Render in the cloud" },
+  localSummary: {
+    fr: "Sur cette machine : environ {time}",
+    en: "On this computer: about {time}",
+  },
+  cloudSummary: {
+    fr: "Dans le cloud : environ {time}, {credits} crédits",
+    en: "In the cloud: about {time}, {credits} credits",
+  },
+  cloudMeasuring: { fr: "Dans le cloud : calcul du prix…", en: "In the cloud: pricing…" },
+  cloudSignedOut: {
+    fr: "Connecte-toi dans Bobine pour rendre dans le cloud.",
+    en: "Sign in to Bobine to render in the cloud.",
+  },
+  cloudNoCredits: {
+    fr: "Dans le cloud : {credits} crédits, il t'en reste {left}.",
+    en: "In the cloud: {credits} credits, you have {left} left.",
+  },
+  cloudTooLong: {
+    fr: "Clip trop long pour le cloud : 10 min au plus.",
+    en: "Clip too long for the cloud: 10 min at most.",
+  },
+  cloudTooLarge: {
+    fr: "Image trop grande pour le cloud : 4096 px de large au plus.",
+    en: "Frame too large for the cloud: 4096 px wide at most.",
+  },
+  cloudOffline: {
+    fr: "Hors ligne : le cloud attend une connexion.",
+    en: "Offline: the cloud needs a connection.",
+  },
+  cloudPlan: {
+    fr: "Le rendu dans le cloud demande une offre payante (Starter ou plus).",
+    en: "Cloud rendering needs a paid plan (Starter or higher).",
+  },
+  cloudBusy: {
+    fr: "Le cloud rend déjà un clip pour ton compte : attends qu'il finisse.",
+    en: "The cloud is already rendering a clip for your account: wait for it to finish.",
+  },
+  cloudUnavailable: {
+    fr: "Le rendu dans le cloud est indisponible pour l'instant.",
+    en: "Cloud rendering is unavailable right now.",
+  },
+  cloudTag: { fr: "cloud", en: "cloud" },
+  consentTitle: { fr: "Avant d'envoyer le clip", en: "Before sending the clip" },
+  consentText: {
+    fr: "La partie utilisée du clip part sur les serveurs de rendu de Genez. Elle est effacée sous 24 h, le résultat aussi. {credits} crédits seront débités, rendus si le rendu échoue.",
+    en: "The part of the clip in use goes to Genez's render servers. It is deleted within 24 h, and so is the result. {credits} credits will be charged, refunded if the render fails.",
+  },
+  consentPrivacy: {
+    fr: "Détails : genez.app/confidentialite",
+    en: "Details: genez.app/confidentialite",
+  },
+  consentAccept: { fr: "Envoyer et rendre", en: "Send and render" },
+  consentBack: { fr: "Revenir", en: "Go back" },
+  phaseUpload: { fr: "Envoi du clip", en: "Uploading the clip" },
+  phaseQueued: { fr: "En file d'attente", en: "Queued" },
+  phaseRender: { fr: "Calcul dans le cloud", en: "Rendering in the cloud" },
+  phaseDownload: { fr: "Téléchargement", en: "Downloading" },
+  phaseImport: { fr: "Import", en: "Importing" },
+  jobCloud: { fr: "{phase} · {percent} %", en: "{phase} · {percent}%" },
+  jobCloudLeft: {
+    fr: "{phase} · {percent} % · encore {time} environ",
+    en: "{phase} · {percent}% · about {time} left",
+  },
+  cloudCancelled: {
+    fr: "Rendu dans le cloud annulé. Les crédits sont rendus, sauf la part déjà calculée.",
+    en: "Cloud render cancelled. Credits are refunded, except for the part already rendered.",
+  },
+  cloudFailedRefunded: {
+    fr: "Le rendu dans le cloud a échoué ({message}). Tes crédits sont rendus.",
+    en: "The cloud render failed ({message}). Your credits are refunded.",
+  },
+  cloudFailedKept: {
+    fr: "Le rendu dans le cloud a échoué ({message}). Les crédits débités ne sont pas rendus.",
+    en: "The cloud render failed ({message}). The credits charged are not refunded.",
+  },
+  cloudCredits: {
+    fr: " {credits} crédits débités.",
+    en: " {credits} credits charged.",
+  },
+  cloudWidth: {
+    fr: "Dans le cloud : 3840 px de large au plus.",
+    en: "In the cloud: 3840 px wide at most.",
+  },
+  cloudFactor: {
+    fr: "Dans le cloud : ralenti ×2, ×4 ou ×8 seulement.",
+    en: "In the cloud: slow motion ×2, ×4 or ×8 only.",
+  },
 } as const;
 
 export type TextKey = keyof typeof TEXTS;

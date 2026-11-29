@@ -2,10 +2,15 @@
 
 Plugin maison de [Bobine](https://genez.app/bobine) : agrandit un clip vidéo en 4K (Real-ESRGAN), en fait un
 ralenti fluide ou augmente sa cadence (30 → 60, 60 → 120, 24 → 60…) en ajoutant des images intermédiaires (RIFE).
-Le calcul tourne sur le GPU de la machine, sans réseau. Le résultat est un nouveau média, proposé avant d'être
-appliqué ; l'original reste dans le projet.
+Le calcul tourne sur le GPU de la machine, sans réseau, ou, si tu le choisis, dans le cloud de Bobine contre des
+crédits (voir « Rendu dans le cloud »). Le résultat est un nouveau média, proposé avant d'être appliqué ; l'original
+reste dans le projet.
 
 Licence MIT. Gratuit. Bobine 0.4.2 ou plus (`media.frames` avec `every_frame`, `media.encode`, `ReplaceClipMedia` ; panneau : `selection`, `media.thumbnail`, `plugin.post`, `native.stop`).
+
+**À fixer avant de publier la 1.2.0** : la permission `cloud:render` exige la version de Bobine qui apporte
+`cloud.render` (pas encore fixée). Monter alors `engines.bobine` dans `bobine.json` ; une Bobine plus ancienne refuse le
+manifeste. SDK 0.8.0 ou plus (`bobine.cloud.render`, permission `cloud:render`).
 
 ## Ce que voit l'utilisateur
 
@@ -67,6 +72,48 @@ Réglages (« Mes extensions ») :
 | Largeur visée                        | 3840       | Taille de sortie quand la séquence n'est pas plus grande que le clip                  |
 | Ralenti fluide : vitesse divisée par | 2          | 2, 4 ou 8                                                                             |
 | Augmenter la cadence : im./s visées  | 60         | De 24 à 240                                                                           |
+
+## Rendu dans le cloud
+
+Sous le bouton du panneau, un second choix : **Rendre dans le cloud**, avec la durée et le prix annoncés avant de
+lancer, à côté du temps mesuré sur la machine : « Sur cette machine : environ 2 h 10 » puis « Dans le cloud : environ
+6 min, 150 crédits ». Le cloud n'est mis en avant que si le rendu local dépasse 3 minutes ou si la machine n'a qu'un
+GPU logiciel (WARP, lavapipe) ; sinon il reste un second choix discret. Les commandes de menu rendent toujours sur la
+machine.
+
+- **Ce qui part** : la partie du clip utilisée (Bobine recopie la plage sans la réencoder) et les réglages :
+  agrandissement (`scaline.upscale` : modèle photo ou animation, largeur visée, 3840 px au plus) ou images
+  intermédiaires (`scaline.interpolate` : cadence visée, ou ralenti ×2, ×4, ×8 ; doublons et coupes). Le projet, les
+  autres médias et le jeton du compte restent sur la machine : le plugin ne voit jamais le jeton. Une largeur
+  au-delà de la 4K ou un ralenti au demi près (×2,5) restent possibles en local seulement.
+- **Prix** : en crédits du compte Bobine, annoncé avant le rendu et débité tel quel. Repères pour une minute de rush
+  1080p à 30 im./s : cadence ×2 80 crédits, ralenti ×4 240, ralenti ×8 560, agrandissement en 4K 150 (photo) ou 100
+  (animation) ; proportionnel aux pixels et à la cadence, 5 crédits au moins. Le rendu cloud demande une offre
+  payante (Starter ou plus).
+- **Effacement** : le clip envoyé et le résultat sont effacés des serveurs sous 24 h. Détails :
+  [genez.app/confidentialite](https://genez.app/confidentialite).
+- **Échec ou annulation** : un échec rend les crédits (le message le dit) ; une annulation rend tout si le calcul n'a
+  pas commencé, sinon débite la part déjà calculée.
+- **Accord** : le premier envoi demande l'accord de l'utilisateur (ce qui part, l'effacement, le prix). L'iframe du
+  plugin n'a pas de stockage durable : l'accord vaut pour la session de Bobine.
+
+Le rendu cloud suit le même chemin que le local : il part de la logique du plugin (`bobine.post`) et continue si le
+panneau se ferme. La carte « En cours » montre la phase (envoi du clip, file d'attente, calcul, téléchargement,
+import), la progression, le temps restant annoncé par Bobine et le bouton Annuler (`cloud.render.cancel`). À la fin,
+la même proposition qu'en local : « Remplacer le média du clip », plus la vitesse divisée par le facteur pour un
+ralenti (`SetClipSpeed`). Refus montrés sous le bouton : compte non connecté, crédits insuffisants, clip trop long
+(10 min) ou trop large (4096 px), offre Gratuite (le cloud demande Starter ou plus), hors ligne.
+
+```
+panneau                         logique du plugin              Bobine
+cloud.render.estimate ─────────────────────────────────────▶  prix, durée, raison d'un refus
+post({ type: "cloud" }) ──────▶ cloud.render.start ────────▶  recopie, envoie, suit la tâche
+carte « En cours » ◀─ status ◀─ cloud.progress ◀────────────  envoi, file, calcul, téléchargement, import
+                                cloud.done { media } ◀──────  média importé
+                                project.propose(ReplaceClipMedia, SetClipSpeed pour un ralenti)
+```
+
+Contrat de l'hôte : `docs/plugins/cloud-gpu.md` §5.1 du dépôt de Bobine. Code : `src/cloud.ts`.
 
 ## Comment ça marche
 

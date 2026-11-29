@@ -129,6 +129,7 @@ describe("réglages du panneau", () => {
       type: "status",
       busy: true,
       job: null,
+      consented: false,
     });
     expect(asPanelMessage({ type: "cancel" })).toEqual({ type: "cancel" });
     expect(asPanelMessage("hello")).toBeNull();
@@ -147,6 +148,7 @@ describe("réglages du panneau", () => {
       type: "status",
       busy: true,
       job,
+      consented: false,
     });
     // Un quart en 60 s : encore 180 s.
     expect(remaining(job, 60_000)).toBeCloseTo(180);

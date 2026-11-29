@@ -121,7 +121,19 @@
 
       <footer class="run">
         <p class="hint" id="hint"></p>
+        <p class="cloud-text" id="local-summary" hidden></p>
         <button class="primary" id="run" type="button"></button>
+        <p class="cloud-text" id="cloud-text" hidden></p>
+        <button class="secondary" id="cloud-run" type="button" hidden></button>
+        <section class="consent" id="consent" aria-labelledby="consent-title" hidden>
+          <h2 class="consent-title" id="consent-title">Avant d'envoyer le clip</h2>
+          <p class="consent-text" id="consent-text"></p>
+          <p class="consent-text" id="consent-privacy"></p>
+          <p class="consent-actions">
+            <button class="ghost" id="consent-back" type="button"></button>
+            <button class="primary" id="consent-accept" type="button"></button>
+          </p>
+        </section>
       </footer>
     </main>
   </body>

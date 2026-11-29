@@ -9,6 +9,15 @@ import {
   type Sequence,
 } from "@bobine/plugin-sdk";
 
+/**
+ * Vitesse constante du clip ; une courbe de vitesse compte pour 1 (le rendu suppose une vitesse
+ * constante). `"rate" in` accepte aussi l'ancien format sans `type` (Bobine d'avant les courbes).
+ */
+export function speedRate(clip: Clip): number {
+  const speed = clip.props.speed;
+  return speed && "rate" in speed ? speed.rate : 1;
+}
+
 export type Found = { clip: Clip; trackIndex: number };
 
 /** Le clip `id` de la séquence, avec l'index de sa piste. */
@@ -146,7 +155,7 @@ export function upscaleTo(
  */
 export function sourceRange(clip: Clip, info: MediaInfo): { from: number; to: number } {
   const fps = fpsOf(info.fps) || 30;
-  const rate = clip.props.speed?.rate ?? 1;
+  const rate = speedRate(clip);
   const start = seconds(clip.source_in);
   const end = start + seconds(clip.duration) * rate;
   const length = seconds(info.duration);
@@ -200,7 +209,7 @@ export function newSourceIn(clip: Clip, first: number): number {
  * lecture hors du clip : son milieu. Vitesse constante, comme `sourceRange`.
  */
 export function mediaTimeAt(clip: Clip, playhead: number): number {
-  const rate = clip.props.speed?.rate ?? 1;
+  const rate = speedRate(clip);
   const start = seconds(clip.timeline_start);
   const length = seconds(clip.duration);
   const local = playhead >= start && playhead < start + length ? playhead - start : length / 2;

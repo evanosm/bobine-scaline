@@ -6,17 +6,17 @@
     "en": "Scaline"
   },
   "description": {
-    "fr": "Agrandit un clip vidéo en 4K (Real-ESRGAN), en fait un ralenti fluide ou augmente sa cadence (30 → 60, 60 → 120) en ajoutant des images intermédiaires (RIFE). Calcul sur le GPU de la machine, sans réseau. Le résultat est un nouveau média proposé avant d'être appliqué ; l'original reste dans le projet.",
-    "en": "Upscales a video clip to 4K (Real-ESRGAN), turns it into smooth slow motion or raises its frame rate (30 → 60, 60 → 120) by adding in-between frames (RIFE). Runs on this computer's GPU, offline. The result is a new media shown before it is applied; the original stays in the project."
+    "fr": "Agrandit un clip vidéo en 4K (Real-ESRGAN), en fait un ralenti fluide ou augmente sa cadence (30 → 60, 60 → 120) en ajoutant des images intermédiaires (RIFE). Calcul sur le GPU de la machine, sans réseau, ou dans le cloud de Bobine contre des crédits. Le résultat est un nouveau média proposé avant d'être appliqué ; l'original reste dans le projet.",
+    "en": "Upscales a video clip to 4K (Real-ESRGAN), turns it into smooth slow motion or raises its frame rate (30 → 60, 60 → 120) by adding in-between frames (RIFE). Runs on this computer's GPU, offline, or in Bobine's cloud for credits. The result is a new media shown before it is applied; the original stays in the project."
   },
   "author": "Genez",
   "icon": "assets/icon.svg",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": "1",
   "engines": {
     "bobine": ">=0.4.2"
   },
-  "permissions": ["project:read", "project:write", "media:frames", "native:worker"],
+  "permissions": ["project:read", "project:write", "media:frames", "native:worker", "cloud:render"],
   "contributes": {
     "commands": [
       {

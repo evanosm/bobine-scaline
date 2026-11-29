@@ -2,7 +2,9 @@
 // de lecture, nom, faits), un préréglage, l'action et ses réglages libres, une partie « Avancé » et
 // le détail du résultat (images, durée, temps mesuré sur le GPU, fichier). « Rendre » envoie le
 // rendu à la logique (`bobine.post`), qui le mène même si le panneau se ferme ; la carte « En
-// cours » le suit et l'annule, même sans clip sélectionné.
+// cours » le suit et l'annule, même sans clip sélectionné. Dessous, « Rendre dans le cloud » avec
+// le prix et la durée annoncés par Bobine (`cloud.render.estimate`) : mis en avant seulement si le
+// rendu local est long ou le GPU logiciel ; le premier envoi demande l'accord de l'utilisateur.
 import {
   activeSequence,
   applyTheme,
@@ -10,6 +12,14 @@ import {
   type Project,
   type Selection,
 } from "@bobine/plugin-sdk";
+import {
+  type CloudOffer,
+  type CloudPhase,
+  cloudChoice,
+  cloudHost,
+  cloudRequest,
+  cloudUnsupported,
+} from "./cloud";
 import {
   formatBytes,
   formatCount,
@@ -77,8 +87,21 @@ const LABELS: [string, TextKey][] = [
   ["result-title", "result"],
   ["job-title", "jobTitle"],
   ["job-cancel", "jobCancel"],
+  ["cloud-run", "cloudRun"],
+  ["consent-title", "consentTitle"],
+  ["consent-privacy", "consentPrivacy"],
+  ["consent-back", "consentBack"],
+  ["consent-accept", "consentAccept"],
 ];
 for (const [id, key] of LABELS) $(id).textContent = say(key);
+
+const PHASE_TEXT: Record<CloudPhase, TextKey> = {
+  upload: "phaseUpload",
+  queued: "phaseQueued",
+  render: "phaseRender",
+  download: "phaseDownload",
+  import: "phaseImport",
+};
 
 const PRESET_TEXT: Record<PresetId | "custom", TextKey> = {
   double: "presetDouble",
@@ -406,10 +429,12 @@ function draw(): void {
     ),
   ];
   const measure = measures.get(measureKey(o, facts));
+  let localSeconds: number | null = null;
   if (measure === "pending") rows.push(line("resTime", say("timeMeasuring")));
   else if (measure) {
     const work = { kind: result.kind, fps: facts.rate, rate: result.rate };
     const seconds = result.sources * secondsPerSource(work, measure.seconds_per_frame);
+    localSeconds = seconds;
     rows.push(
       line(
         "resTime",
@@ -441,8 +466,116 @@ function draw(): void {
     [widthEl, o.action === "upscale" && reason !== null],
   ];
   for (const [input, bad] of invalid) input.parentElement?.toggleAttribute("data-invalid", bad);
+  const software = measure !== undefined && measure !== "pending" && measure.software;
+  drawCloud(c, o, localSeconds, software, reason !== null);
   scheduleMeasure();
+  scheduleCloudEstimate();
 }
+
+// ── Cloud : une estimation par clip et réglages, gardée jusqu'à la fin d'un rendu ───────────────
+const cloud = cloudHost(bobine);
+const offers = new Map<string, CloudOffer>();
+/** `false` : Bobine trop ancienne ou permission refusée, le choix n'est plus montré. */
+let cloudSupported = true;
+/** Envoi au cloud déjà accepté (la logique le garde pendant la session de Bobine). */
+let consented = false;
+let consentOpen = false;
+let cloudTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Demande au cloud pour ces réglages et sa clé de cache, ou l'offre déjà connue (refus local). */
+function cloudTarget(c: Current, o: Options): { key: string; offer?: CloudOffer } {
+  const request = cloudRequest(c.found.clip.id, o);
+  if ("blocked" in request) return { key: "", offer: { state: "blocked", text: request.blocked } };
+  return { key: `${request.clip}|${request.op}|${JSON.stringify(request.params)}` };
+}
+
+function scheduleCloudEstimate(): void {
+  clearTimeout(cloudTimer);
+  const o = options;
+  const c = current;
+  if (!c || !o || !cloudSupported || blocker(o, c.facts)) return;
+  const request = cloudRequest(c.found.clip.id, o);
+  if ("blocked" in request) return;
+  const { key } = cloudTarget(c, o);
+  if (offers.has(key)) return;
+  cloudTimer = setTimeout(() => {
+    offers.set(key, { state: "measuring" });
+    cloud
+      .estimate(request)
+      .then((estimate) => offers.set(key, { state: "ready", estimate }))
+      .catch((error: unknown) => {
+        if (cloudUnsupported(error)) cloudSupported = false;
+        offers.set(key, { state: "error" });
+      })
+      .finally(draw);
+  }, 500);
+}
+
+const localSummaryEl = $<HTMLElement>("local-summary");
+const cloudTextEl = $<HTMLElement>("cloud-text");
+const cloudRunEl = $<HTMLButtonElement>("cloud-run");
+const consentEl = $<HTMLElement>("consent");
+
+function drawCloud(
+  c: Current,
+  o: Options,
+  localSeconds: number | null,
+  software: boolean,
+  refused: boolean,
+): void {
+  const target = cloudTarget(c, o);
+  const offer: CloudOffer = !cloudSupported
+    ? { state: "unsupported" }
+    : (target.offer ?? offers.get(target.key) ?? { state: "measuring" });
+  const choice = cloudChoice(
+    offer,
+    { seconds: localSeconds, software },
+    { duration: formatDuration, count: formatCount },
+  );
+  // Réglages refusés même en local : le cloud n'a rien à proposer de plus.
+  const shown = choice.shown && !refused;
+  cloudTextEl.hidden = !shown;
+  cloudRunEl.hidden = !shown;
+  localSummaryEl.hidden = !shown || localSeconds === null;
+  if (localSeconds !== null) {
+    localSummaryEl.textContent = say("localSummary", { time: formatDuration(localSeconds) });
+  }
+  cloudTextEl.textContent = say(choice.text, choice.values);
+  cloudRunEl.disabled = busy || !choice.enabled;
+  // Mis en avant : le cloud prend l'allure du bouton principal, le local passe en second.
+  const prominent = shown && choice.prominent;
+  runEl.className = prominent ? "secondary" : "primary";
+  cloudRunEl.className = prominent ? "primary" : "secondary";
+  const open = shown && consentOpen && choice.enabled && !busy && offer.state === "ready";
+  consentEl.hidden = !open;
+  if (open && offer.state === "ready") {
+    $("consent-text").textContent = say("consentText", {
+      credits: formatCount(offer.estimate.credits),
+    });
+  }
+}
+
+function sendCloud(consent: boolean): void {
+  if (!current || !options || busy) return;
+  consentOpen = false;
+  draw();
+  bobine
+    .post({ type: "cloud", clip: current.found.clip.id, options, consent })
+    .catch(() => undefined);
+}
+
+cloudRunEl.addEventListener("click", () => {
+  if (consented) return sendCloud(false);
+  consentOpen = true;
+  draw();
+  $<HTMLButtonElement>("consent-accept").focus();
+});
+$("consent-accept").addEventListener("click", () => sendCloud(true));
+$("consent-back").addEventListener("click", () => {
+  consentOpen = false;
+  draw();
+  cloudRunEl.focus();
+});
 
 function change(next: Options): void {
   options = next;
@@ -529,13 +662,21 @@ function drawJob(): void {
   if (known) jobBar.setAttribute("aria-valuenow", String(percent));
   else jobBar.removeAttribute("aria-valuenow");
   const left = remaining(job, Date.now());
-  $("job-status").textContent = job.cancelling
-    ? say("jobCancelling")
-    : !known
+  const status = $("job-status");
+  if (job.cancelling) status.textContent = say("jobCancelling");
+  else if (job.cloud) {
+    const phase = say(PHASE_TEXT[job.cloud.phase]);
+    status.textContent =
+      left === null || left < 1
+        ? say("jobCloud", { phase, percent })
+        : say("jobCloudLeft", { phase, percent, time: formatDuration(left) });
+  } else {
+    status.textContent = !known
       ? say("jobPreparing")
       : left === null
         ? say("jobPercent", { percent })
         : say("jobLeft", { percent, time: formatDuration(left) });
+  }
   jobCancel.disabled = job.cancelling;
 }
 
@@ -561,8 +702,11 @@ bobine.on("project", () => {
 bobine.on("message", (data) => {
   const message = asPanelMessage(data);
   if (message?.type !== "status") return;
+  // Un rendu vient de finir : les crédits restants ont changé, les estimations sont à refaire.
+  if (busy && !message.busy) offers.clear();
   busy = message.busy;
   job = message.job;
+  consented = message.consented;
   draw();
 });
 
