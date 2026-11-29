@@ -52,7 +52,14 @@ const ENCODE_CANCEL = "media.encode.cancel" as string as Method;
 export type Host = {
   frames(request: FramesRequest): Promise<Frames>;
   call<T>(method: string, params: unknown, timeout: number): Promise<T>;
-  encodeBegin(request: { width: number; height: number; fps: Rational; name: string }): Promise<{
+  encodeBegin(request: {
+    width: number;
+    height: number;
+    fps: Rational;
+    name: string;
+    /** Images prévues : Bobine 0.4.3+ refuse d'emblée (`disk_full`) un rendu sans place. */
+    frames: number;
+  }): Promise<{
     session: string;
   }>;
   encodeAppend(request: { session: string; raw: string }): Promise<{ frames: number }>;

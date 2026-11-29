@@ -37,6 +37,19 @@ const CALL_TARGET_S = 45;
 /** Volume des images écrites par un appel (lues puis supprimées par `media.encode.append`). */
 const CALL_OUT_BYTES = 256 * 1024 * 1024;
 
+/** Images du nouveau média (cadence de sortie sur la plage). */
+export function outputFrames(job: Pick<Job, "range" | "rate">): number {
+  return frameCount(job.range, fpsOf(job.rate) || 30);
+}
+
+/**
+ * Place disque demandée par le rendu, en octets, du même calcul que Bobine
+ * (`plugin_encode::space_needed`) : ProRes 422 à 3/8 d'octet par pixel, plus 2 Go de travail.
+ */
+export function diskNeeded(job: Pick<Job, "range" | "rate" | "out">): number {
+  return (job.out.width * job.out.height * outputFrames(job) * 3) / 8 + 2e9;
+}
+
 /** Mesure la durée d'une image sur ce GPU. */
 export function estimate(host: Host, job: Job): Promise<Estimate> {
   return host.call<Estimate>(
@@ -98,6 +111,7 @@ export async function render(
     height: job.out.height,
     fps: job.rate,
     name: job.name,
+    frames: outputFrames(job),
   });
   try {
     let first: number | null = null;

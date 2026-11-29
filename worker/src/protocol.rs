@@ -166,8 +166,7 @@ impl State {
         let name = format!("scaline-{}.raw", self.next_output);
         self.next_output += 1;
         let path = work_file(&self.work_dir, &name)?;
-        let file =
-            std::fs::File::create(path).map_err(|e| Failure::new("write_failed", e.to_string()))?;
+        let file = std::fs::File::create(path).map_err(write_failed)?;
         Ok((name, std::io::BufWriter::new(file)))
     }
 }
@@ -336,7 +335,12 @@ fn is_new(t: f64, after: Option<f64>) -> bool {
     after.is_none_or(|a| t > a + SAME_TIME)
 }
 
+/// Écriture en échec ; `disk_full` si le disque est plein (le plugin le dit clairement).
 fn write_failed(e: std::io::Error) -> Failure {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    if matches!(e.kind(), StorageFull | QuotaExceeded) {
+        return Failure::new("disk_full", "not enough disk space");
+    }
     Failure::new("write_failed", e.to_string())
 }
 

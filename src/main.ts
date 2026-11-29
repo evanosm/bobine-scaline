@@ -37,7 +37,7 @@ import {
   type Job as PanelJob,
   sequenceWidth,
 } from "./options";
-import { estimate, type Job, render, secondsPerSource } from "./render";
+import { diskNeeded, estimate, type Job, render, secondsPerSource } from "./render";
 
 export type Settings = {
   model: "photo" | "anime";
@@ -99,8 +99,12 @@ const KNOWN: Record<string, TextKey> = {
   decode_failed: "decodeFailed",
 };
 
-async function explain(error: unknown): Promise<void> {
+async function explain(error: unknown, job: Job): Promise<void> {
   const code = error instanceof BobineError ? error.code : null;
+  if (code === "disk_full") {
+    const size = formatNumber(Math.ceil(diskNeeded(job) / 1e9));
+    return bobine.ui.notify("error", say("diskFull", { size }));
+  }
   const known = code ? KNOWN[code] : undefined;
   if (known) return bobine.ui.notify("info", say(known));
   await bobine.ui.notify("error", say("failed", { code: code ?? String(error).slice(0, 80) }));
@@ -187,7 +191,7 @@ async function run(
   } catch (error) {
     // Annulé : le programme natif a été arrêté (`stopped`) ou le rendu s'est arrêté à une étape.
     if (signal.cancelled) await bobine.ui.notify("info", say("renderCancelled"));
-    else await explain(error);
+    else await explain(error, job);
   } finally {
     if (busy) setBusy(false);
   }

@@ -75,6 +75,10 @@ const TEXTS = {
     fr: "Ce média n'a pas pu être lu.",
     en: "This media could not be read.",
   },
+  diskFull: {
+    fr: "Plus assez de place sur le disque : ce rendu demande environ {size} Go libres. Libère de la place puis relance.",
+    en: "Not enough disk space: this render needs about {size} GB free. Free up some space and try again.",
+  },
   failed: {
     fr: "Le rendu a échoué ({code}). Le montage n'a pas changé.",
     en: "Rendering failed ({code}). The edit did not change.",

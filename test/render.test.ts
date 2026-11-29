@@ -3,7 +3,7 @@
 // sautées (`after`), images intermédiaires, encodage dans l'ordre.
 import { describe, expect, it } from "vitest";
 import type { Frames, FramesRequest, Host, Rendered } from "../src/native";
-import { framesPerCall, type Job, render, secondsPerSource } from "../src/render";
+import { diskNeeded, framesPerCall, type Job, render, secondsPerSource } from "../src/render";
 
 /** Faux hôte : un média de `count` images à `fps`, qui note tout ce que le plugin demande. */
 function fakeHost(fps: number, count: number, options: { failAt?: number } = {}) {
@@ -69,7 +69,9 @@ function fakeHost(fps: number, count: number, options: { failAt?: number } = {})
       return result as T;
     },
     async encodeBegin(request) {
-      log.push(`begin ${request.width}x${request.height} ${request.fps.num}/${request.fps.den}`);
+      log.push(
+        `begin ${request.width}x${request.height} ${request.fps.num}/${request.fps.den} ${request.frames}`,
+      );
       return { session: "s1" };
     },
     async encodeAppend(request) {
@@ -115,7 +117,7 @@ describe("rendu par lots", () => {
     // 6 s à 25 im./s : 150 images, chacune rendue une fois malgré les recouvrements.
     expect(appended.reduce((a, b) => a + b.count, 0)).toBe(150);
     expect(log.filter((l) => l.startsWith("frames")).length).toBeGreaterThan(1);
-    expect(log[0]).toBe("begin 3840x2160 25/1");
+    expect(log[0]).toBe("begin 3840x2160 25/1 150");
     expect(log.at(-1)).toBe("finish");
     // Réglages transmis au programme natif, un appel sous le délai de Bobine.
     const first = calls[0];
@@ -133,7 +135,7 @@ describe("rendu par lots", () => {
     const result = await render(host, job("interpolate", { from: 0, to: 5 }, 30), 0.2);
     expect(result.first).toBe(0);
     expect(appended.reduce((a, b) => a + b.count, 0)).toBe(2 * 150);
-    expect(log[0]).toBe("begin 1920x1080 60/1");
+    expect(log[0]).toBe("begin 1920x1080 60/1 300");
   });
 
   it("passe de 24 à 60 im./s sur plusieurs lots sans répéter ni sauter d'image", async () => {
@@ -142,7 +144,7 @@ describe("rendu par lots", () => {
     expect(result.first).toBe(0);
     // 5 s à 60 im./s.
     expect(appended.reduce((a, b) => a + b.count, 0)).toBe(300);
-    expect(log[0]).toBe("begin 1920x1080 60/1");
+    expect(log[0]).toBe("begin 1920x1080 60/1 300");
     expect(log.filter((l) => l.startsWith("frames")).length).toBeGreaterThan(1);
     // Chaque appel reçoit la cadence de sortie et, après le premier, l'origine de la sortie.
     expect(calls.every((c) => (c.params.fps as { num: number }).num === 60)).toBe(true);
@@ -182,6 +184,11 @@ describe("rendu par lots", () => {
     );
     expect(fail.log.at(-1)).toBe("cancel");
     expect(fail.log).not.toContain("finish");
+  });
+
+  it("compte la place disque comme Bobine : ProRes à 3/8 d'octet par pixel, plus 2 Go", () => {
+    // 4 s agrandies en 3840 × 2160 à 25 im./s : 100 images.
+    expect(diskNeeded(job("upscale", { from: 0, to: 4 }))).toBe((3840 * 2160 * 100 * 3) / 8 + 2e9);
   });
 
   it("borne chaque appel en temps et en volume écrit", () => {
