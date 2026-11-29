@@ -345,7 +345,7 @@ async function start(
       ? say("slowed", { factor: formatNumber(options.factor) })
       : say("framerated", { fps: fps2 });
   if (where.cloud) {
-    const request = cloudRequest(found.clip.id, options);
+    const request = cloudRequest(found.clip.id, options, facts);
     if ("blocked" in request) return bobine.ui.notify("info", say(request.blocked));
     return runCloud(request, where.consent, found, fileName(media.path), {
       title: `${title} · ${say("cloudTag")}`,

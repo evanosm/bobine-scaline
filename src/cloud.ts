@@ -16,14 +16,13 @@ import {
   type CloudRenderRequest,
 } from "@bobine/plugin-sdk";
 import type { TextKey } from "./i18n";
-import type { Options } from "./options";
+import { fpsOf, targetRate } from "./model";
+import { type Facts, type Options, outcome } from "./options";
 
 export type { CloudDone, CloudEstimate, CloudFailed, CloudPhase, CloudProgress };
 
 /** Pourquoi le cloud refuse un rendu (`available: false`). */
 export type CloudReason = NonNullable<CloudEstimate["reason"]>;
-
-export const PHASES: CloudPhase[] = ["upload", "queued", "render", "download", "import"];
 
 /** Les deux opérations de Scaline (agrandissement, images intermédiaires). */
 export type CloudRequest = Extract<
@@ -60,13 +59,20 @@ export const CLOUD_FACTORS = [2, 4, 8] as const;
 
 /**
  * Ce que le serveur calcule pour ces réglages, ou pourquoi le cloud ne sait pas le faire (largeur
- * au-delà de la 4K, ralenti hors ×2, ×4, ×8) : le rendu local reste possible.
+ * au-delà de la 4K, ralenti hors ×2, ×4, ×8) : le rendu local reste possible. Le serveur ne voit
+ * pas la séquence : largeur et cadence partent déjà résolues, comme le rendu local les calcule
+ * (`outcome` : largeur paire et plafonnée ; cadence NTSC dans une séquence NTSC).
  */
-export function cloudRequest(clip: string, options: Options): CloudRequest | { blocked: TextKey } {
+export function cloudRequest(
+  clip: string,
+  options: Options,
+  facts: Facts,
+): CloudRequest | { blocked: TextKey } {
   if (options.action === "upscale") {
-    if (options.width > CLOUD_MAX_WIDTH) return { blocked: "cloudWidth" };
+    const width = outcome(options, facts).out.width;
+    if (width > CLOUD_MAX_WIDTH) return { blocked: "cloudWidth" };
     const model = options.model === "anime" ? "animation" : "photo";
-    return { clip, op: "scaline.upscale", params: { model, width: options.width } };
+    return { clip, op: "scaline.upscale", params: { model, width } };
   }
   const { dedupe, cuts } = options;
   if (options.action === "slowmo") {
@@ -77,7 +83,12 @@ export function cloudRequest(clip: string, options: Options): CloudRequest | { b
   return {
     clip,
     op: "scaline.interpolate",
-    params: { mode: "fps", target_fps: options.fps, dedupe, cuts },
+    params: {
+      mode: "fps",
+      target_fps: fpsOf(targetRate(options.fps, facts.sequence.fps)),
+      dedupe,
+      cuts,
+    },
   };
 }
 

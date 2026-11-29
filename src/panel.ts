@@ -484,7 +484,7 @@ let cloudTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Demande au cloud pour ces réglages et sa clé de cache, ou l'offre déjà connue (refus local). */
 function cloudTarget(c: Current, o: Options): { key: string; offer?: CloudOffer } {
-  const request = cloudRequest(c.found.clip.id, o);
+  const request = cloudRequest(c.found.clip.id, o, c.facts);
   if ("blocked" in request) return { key: "", offer: { state: "blocked", text: request.blocked } };
   return { key: `${request.clip}|${request.op}|${JSON.stringify(request.params)}` };
 }
@@ -494,7 +494,7 @@ function scheduleCloudEstimate(): void {
   const o = options;
   const c = current;
   if (!c || !o || !cloudSupported || blocker(o, c.facts)) return;
-  const request = cloudRequest(c.found.clip.id, o);
+  const request = cloudRequest(c.found.clip.id, o, c.facts);
   if ("blocked" in request) return;
   const { key } = cloudTarget(c, o);
   if (offers.has(key)) return;

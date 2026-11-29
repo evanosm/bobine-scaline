@@ -22,7 +22,17 @@ import {
 } from "../src/cloud";
 import { say } from "../src/i18n";
 import { replaceClipMedia } from "../src/native";
-import { asPanelMessage, type Options, remaining, speedCommands } from "../src/options";
+import {
+  asPanelMessage,
+  type Facts,
+  factsOf,
+  type Options,
+  outcome,
+  remaining,
+  sequenceWidth,
+  speedCommands,
+} from "../src/options";
+import { info, sequence, videoClip } from "./fixtures";
 
 const format = { duration: (s: number) => `${s} s`, count: (n: number) => String(n) };
 
@@ -103,7 +113,14 @@ const base: Options = {
   dedupe: true,
   cuts: false,
 };
-const request = cloudRequest("c1", base) as CloudRequest;
+/** Clip 1080p à 30 im./s dans une séquence `size` à `fps`. */
+function factsIn(size = { width: 1920, height: 1080 }, fps = { num: 30, den: 1 }): Facts {
+  const clip = videoClip("c1");
+  const seq = { ...sequence([{ kind: "video", clips: [clip] }], size), fps };
+  return factsOf(clip, info({ fps: { num: 30, den: 1 } }), seq);
+}
+const facts = factsIn();
+const request = cloudRequest("c1", base, facts) as CloudRequest;
 
 describe("choix entre local et cloud", () => {
   it("laisse le cloud discret quand le rendu local est court", () => {
@@ -304,7 +321,7 @@ describe("offre", () => {
 });
 describe("demande envoyée au cloud", () => {
   it("cadence : cadence visée, doublons et coupes", () => {
-    expect(cloudRequest("c1", base)).toEqual({
+    expect(cloudRequest("c1", base, facts)).toEqual({
       clip: "c1",
       op: "scaline.interpolate",
       params: { mode: "fps", target_fps: 60, dedupe: true, cuts: false },
@@ -312,25 +329,25 @@ describe("demande envoyée au cloud", () => {
   });
 
   it("ralenti : facteur ×2, ×4 ou ×8", () => {
-    expect(cloudRequest("c1", { ...base, action: "slowmo", factor: 8 })).toMatchObject({
+    expect(cloudRequest("c1", { ...base, action: "slowmo", factor: 8 }, facts)).toMatchObject({
       op: "scaline.interpolate",
       params: { mode: "slowmo", factor: 8 },
     });
   });
 
   it("ralenti au demi près : refusé dans le cloud, le local reste possible", () => {
-    expect(cloudRequest("c1", { ...base, action: "slowmo", factor: 2.5 })).toEqual({
+    expect(cloudRequest("c1", { ...base, action: "slowmo", factor: 2.5 }, facts)).toEqual({
       blocked: "cloudFactor",
     });
   });
 
   it("agrandissement : modèle et largeur, 3840 px au plus", () => {
-    expect(cloudRequest("c1", { ...base, action: "upscale", model: "anime" })).toEqual({
+    expect(cloudRequest("c1", { ...base, action: "upscale", model: "anime" }, facts)).toEqual({
       clip: "c1",
       op: "scaline.upscale",
       params: { model: "animation", width: 3840 },
     });
-    expect(cloudRequest("c1", { ...base, action: "upscale", width: 5120 })).toEqual({
+    expect(cloudRequest("c1", { ...base, action: "upscale", width: 5120 }, facts)).toEqual({
       blocked: "cloudWidth",
     });
   });
@@ -351,5 +368,32 @@ describe("proposition à la fin", () => {
       { type: "SetClipSpeed", clips: ["c1"], rate: 0.375, ripple: true },
     ]);
     expect(speedCommands("c1", 1, base)).toEqual([]);
+  });
+});
+
+describe("paramètres résolus avant l'envoi (le serveur ne voit pas la séquence)", () => {
+  it("agrandissement : largeur effective, celle de la séquence si elle est plus grande", () => {
+    const small = factsOf(
+      videoClip("c1"),
+      info({ width: 1280, height: 720, fps: { num: 30, den: 1 } }),
+      sequence([{ kind: "video", clips: [videoClip("c1")] }], { width: 3840, height: 2160 }),
+    );
+    const width = sequenceWidth(small) ?? 0;
+    const options = { ...base, action: "upscale" as const, width };
+    expect(width).toBe(3840);
+    expect(cloudRequest("c1", options, small)).toMatchObject({ params: { width: 3840 } });
+    // Largeur impaire demandée : la même largeur paire que le rendu local.
+    const odd = { ...base, action: "upscale" as const, width: 2563 };
+    const sent = cloudRequest("c1", odd, small) as { params: { width: number } };
+    expect(sent.params.width).toBe(outcome(odd, small).out.width);
+    expect(sent.params.width % 2).toBe(0);
+  });
+
+  it("cadence : déjà ajustée NTSC dans une séquence NTSC, comme en local", () => {
+    const ntsc = factsIn(undefined, { num: 30000, den: 1001 });
+    expect(cloudRequest("c1", base, ntsc)).toMatchObject({
+      params: { mode: "fps", target_fps: 60000 / 1001 },
+    });
+    expect(cloudRequest("c1", base, facts)).toMatchObject({ params: { target_fps: 60 } });
   });
 });
