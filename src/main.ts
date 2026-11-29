@@ -16,13 +16,17 @@ import {
   type Sequence,
 } from "@bobine/plugin-sdk";
 import {
+  CLOUD_COOLDOWN_S,
   CloudCancelled,
   CloudFailure,
   type CloudRequest,
   type CloudRun,
+  CloudToLocal,
   cloudHost,
   cloudRequest,
-  reasonText,
+  cooldownLeft,
+  noCapacity,
+  refusal,
   runInCloud,
 } from "./cloud";
 import { formatCount, formatDuration, formatNumber, say, type TextKey } from "./i18n";
@@ -44,10 +48,13 @@ import { bobineHost, replaceClipMedia } from "./native";
 import {
   asPanelMessage,
   blocker,
+  type CloudState,
   factsOf,
+  nextCloudState,
   type Options,
   outcome,
   type Job as PanelJob,
+  type Retry,
   sequenceWidth,
   speedCommands,
 } from "./options";
@@ -131,18 +138,23 @@ let busy = false;
 let current: PanelJob | null = null;
 let signal = { cancelled: false };
 let lastPost = 0;
+/** Rendu cloud abandonné faute de machine libre : les panneaux proposent de le refaire en local. */
+let retry: Retry | null = null;
+/** Après une annulation dans le cloud, pas de nouveau rendu cloud avant cet instant (ms). */
+let cooldown = 0;
 
 /** Envoie l'état aux panneaux ; la progression au plus 4 fois par seconde. */
 function publish(force = true): void {
   const now = Date.now();
   if (!force && now - lastPost < 250) return;
   lastPost = now;
-  void bobine.post({ type: "status", busy, job: current, consented }).catch(() => undefined);
+  void bobine.post({ type: "status", busy, job: current, retry, cooldown }).catch(() => undefined);
 }
 
 function setBusy(value: boolean, job: PanelJob | null = null): void {
   busy = value;
   current = job;
+  if (value) retry = null;
   publish();
 }
 
@@ -154,13 +166,11 @@ bobine.on("progress", ({ value }) => {
 
 /** Rendu cloud en cours (sa tâche s'annule par `cloud.render.cancel`). */
 let cloudRun: CloudRun | null = null;
-/**
- * L'utilisateur a accepté l'envoi du clip au cloud. Gardé pendant la session de Bobine seulement :
- * l'iframe isolée n'a aucun stockage durable.
- */
-let consented = false;
 
-/** Bouton Annuler d'un panneau : le rendu s'arrête à l'étape suivante, le calcul natif tout de suite. */
+/**
+ * Bouton Annuler d'un panneau (qui a déjà fait confirmer le coût d'un arrêt dans le cloud) : le
+ * rendu s'arrête à l'étape suivante, le calcul natif tout de suite.
+ */
 async function cancel(): Promise<void> {
   if (!busy || !current || signal.cancelled) return;
   signal.cancelled = true;
@@ -170,11 +180,36 @@ async function cancel(): Promise<void> {
   else await bobine.native.stop().catch(() => undefined);
 }
 
+/**
+ * Bouton « Rendre sur ma machine à la place » (coût confirmé dans le panneau) : retire la tâche de
+ * la file du cloud, puis `runCloud` lance le même rendu en local. Sans effet si le calcul a commencé.
+ */
+async function leaveQueue(): Promise<void> {
+  const run = cloudRun;
+  if (!run || !current || current.cancelling) return;
+  current = { ...current, cancelling: true };
+  publish();
+  if (!(await run.toLocal()) && current) {
+    current = { ...current, cancelling: false };
+    publish();
+  }
+}
+
 /** Refus de `cloud.render.start` (codes de Bobine ou du serveur) → message clair. */
 const CLOUD_ERRORS: Record<string, TextKey> = { busy: "cloudBusy" };
 
-async function explainCloud(error: unknown): Promise<void> {
-  if (error instanceof CloudCancelled) return bobine.ui.notify("info", say("cloudCancelled"));
+/** `stopped` : état du rendu cloud au moment de l'annulation (le coût en dépend). */
+async function explainCloud(error: unknown, stopped: CloudState | undefined): Promise<void> {
+  if (error instanceof CloudCancelled) {
+    const free = !stopped || stopped.phase === "upload";
+    return bobine.ui.notify(
+      "info",
+      free
+        ? say("cloudCancelledFree")
+        : say("cloudCancelled", { credits: formatCount(stopped.min_credits) }),
+    );
+  }
+  if (noCapacity(error)) return bobine.ui.notify("info", say("cloudNoCapacity"));
   if (error instanceof CloudFailure) {
     const { message, refunded } = error.failed;
     const text = say(refunded ? "cloudFailedRefunded" : "cloudFailedKept", {
@@ -183,21 +218,27 @@ async function explainCloud(error: unknown): Promise<void> {
     return bobine.ui.notify("error", text);
   }
   const code = error instanceof BobineError ? error.code : undefined;
-  await bobine.ui.notify("info", say((code && CLOUD_ERRORS[code]) || reasonText(code)));
+  const known = code ? CLOUD_ERRORS[code] : undefined;
+  if (known) return bobine.ui.notify("info", say(known));
+  const refused = refusal(code, error, formatDuration);
+  await bobine.ui.notify("info", say(refused.text, refused.values));
 }
 
-/** Envoie le clip au cloud, suit la tâche, puis propose le remplacement (et la vitesse). */
+/**
+ * Envoie le clip au cloud, suit la tâche, puis propose le remplacement (et la vitesse). `local` :
+ * le même rendu sur la machine, lancé si l'utilisateur quitte la file d'attente ; `again` : ce que
+ * les panneaux proposent de refaire en local si le cloud n'a aucune machine libre.
+ */
 async function runCloud(
   request: CloudRequest,
-  consent: boolean,
   found: Found,
   name: string,
   text: { title: string; extra: (clip: string) => PluginCommand[]; label: string; done: string },
+  cost: { min_credits: number; local: () => Promise<void>; again: Retry },
 ): Promise<void> {
   if (busy) return bobine.ui.notify("info", say("busy"));
-  // Le panneau demande l'accord avant le premier envoi ; sans lui, rien ne part.
-  if (consent) consented = true;
-  if (!consented) return publish();
+  const wait = cooldownLeft(cooldown, Date.now());
+  if (wait > 0) return bobine.ui.notify("info", say("cloudCooldown", { seconds: wait }));
   signal = { cancelled: false };
   setBusy(true, {
     clip: found.clip.id,
@@ -206,18 +247,19 @@ async function runCloud(
     progress: null,
     started: Date.now(),
     cancelling: false,
-    cloud: { phase: "upload", eta_s: null, at: Date.now() },
+    cloud: { phase: "upload", eta_s: null, at: Date.now(), min_credits: cost.min_credits },
   });
   const run = runInCloud(cloud, request, (p) => {
-    if (!current || current.cancelling) return;
+    if (!current?.cloud || current.cancelling) return;
     current = {
       ...current,
       progress: p.progress,
-      cloud: { phase: p.phase, eta_s: p.eta_s, at: Date.now() },
+      cloud: nextCloudState(current.cloud, p, Date.now()),
     };
     publish(false);
   });
   cloudRun = run;
+  let next: (() => Promise<void>) | null = null;
   try {
     const done = await run.done;
     cloudRun = null;
@@ -234,11 +276,21 @@ async function runCloud(
         : say("cancelled"),
     );
   } catch (error) {
-    await explainCloud(error);
+    if (error instanceof CloudCancelled || error instanceof CloudToLocal) {
+      cooldown = Date.now() + CLOUD_COOLDOWN_S * 1000;
+    }
+    if (error instanceof CloudToLocal) next = cost.local;
+    else {
+      if (noCapacity(error)) retry = cost.again;
+      await explainCloud(error, current?.cloud);
+    }
   } finally {
     cloudRun = null;
     if (busy) setBusy(false);
+    else publish();
   }
+  // Après `setBusy(false)` : le rendu local refuse de partir tant qu'un rendu est en cours.
+  if (next) await next();
 }
 
 /** Annonce la durée estimée, rend, puis propose le remplacement (et la vitesse). */
@@ -293,13 +345,13 @@ async function run(
 }
 
 /**
- * Lance le rendu `options` sur le clip de `t`, sur la machine ou dans le cloud (`cloud` : accord
- * que le panneau vient de recueillir, ou `false`), ou dit pourquoi ce n'est pas possible.
+ * Lance le rendu `options` sur le clip de `t`, sur la machine ou dans le cloud (`min_credits` :
+ * minimum débité annoncé par l'estimation), ou dit pourquoi ce n'est pas possible.
  */
 async function start(
   t: Target,
   options: Options,
-  where: { cloud: false } | { cloud: true; consent: boolean } = { cloud: false },
+  where: { cloud: false } | { cloud: true; min_credits: number } = { cloud: false },
 ): Promise<void> {
   const { found, media } = t;
   const facts = factsOf(found.clip, media.info, t.sequence);
@@ -347,12 +399,22 @@ async function start(
   if (where.cloud) {
     const request = cloudRequest(found.clip.id, options, facts);
     if ("blocked" in request) return bobine.ui.notify("info", say(request.blocked));
-    return runCloud(request, where.consent, found, fileName(media.path), {
-      title: `${title} · ${say("cloudTag")}`,
-      extra,
-      label,
-      done,
-    });
+    const clip = found.clip.id;
+    return runCloud(
+      request,
+      found,
+      fileName(media.path),
+      { title: `${title} · ${say("cloudTag")}`, extra, label, done },
+      {
+        min_credits: where.min_credits,
+        // Le même rendu sur la machine, sur le projet tel qu'il est au moment de basculer.
+        local: async () => {
+          const fresh = await target(clip);
+          if (fresh) await start(fresh, options);
+        },
+        again: { clip, options },
+      },
+    );
   }
   return run(
     job,
@@ -406,6 +468,11 @@ bobine.on("message", (data) => {
   const message = asPanelMessage(data);
   if (message?.type === "hello") publish();
   if (message?.type === "cancel") void cancel();
+  if (message?.type === "local") void leaveQueue();
+  if (message?.type === "dismiss") {
+    retry = null;
+    publish();
+  }
   if (message?.type !== "run" && message?.type !== "cloud") return;
   void (async () => {
     const t = await target(message.clip);
@@ -413,7 +480,9 @@ bobine.on("message", (data) => {
     await start(
       t,
       message.options,
-      message.type === "cloud" ? { cloud: true, consent: message.consent } : { cloud: false },
+      message.type === "cloud"
+        ? { cloud: true, min_credits: message.min_credits }
+        : { cloud: false },
     );
   })().catch((error: unknown) => console.error(error));
 });

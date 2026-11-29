@@ -239,17 +239,52 @@ const TEXTS = {
     en: "Cloud rendering is unavailable right now.",
   },
   cloudTag: { fr: "cloud", en: "cloud" },
-  consentTitle: { fr: "Avant d'envoyer le clip", en: "Before sending the clip" },
-  consentText: {
-    fr: "La partie utilisée du clip part sur les serveurs de rendu de Genez. Elle est effacée sous 24 h, le résultat aussi. {credits} crédits seront débités, rendus si le rendu échoue.",
-    en: "The part of the clip in use goes to Genez's render servers. It is deleted within 24 h, and so is the result. {credits} credits will be charged, refunded if the render fails.",
+  cloudConsent: {
+    fr: "Accepte les conditions dans ton compte pour rendre dans le cloud.",
+    en: "Accept the terms in your account to render in the cloud.",
   },
-  consentPrivacy: {
-    fr: "Détails : genez.app/confidentialite",
-    en: "Details: genez.app/confidentialite",
+  cloudNoCapacity: {
+    fr: "Aucune machine de calcul libre pour l'instant, rien n'a été débité.",
+    en: "No render machine is free right now, nothing was charged.",
   },
-  consentAccept: { fr: "Envoyer et rendre", en: "Send and render" },
-  consentBack: { fr: "Revenir", en: "Go back" },
+  jobQueued: {
+    fr: "En attente d'une machine de calcul… {time}",
+    en: "Waiting for a render machine… {time}",
+  },
+  jobLocal: { fr: "Rendre sur ma machine à la place", en: "Render on my computer instead" },
+  retryRun: { fr: "Rendre sur ma machine", en: "Render on my computer" },
+  retryDismiss: { fr: "Fermer", en: "Close" },
+  cancelConfirm: {
+    fr: "Annuler maintenant débite {credits} crédits : une machine de calcul a déjà été demandée.",
+    en: "Cancelling now charges {credits} credits: a render machine has already been requested.",
+  },
+  cancelConfirmYes: { fr: "Annuler le rendu", en: "Cancel the render" },
+  cancelConfirmNo: { fr: "Continuer", en: "Keep going" },
+  localConfirm: {
+    fr: "Passer sur ta machine débite {credits} crédits : une machine de calcul a déjà été demandée.",
+    en: "Switching to your computer charges {credits} credits: a render machine has already been requested.",
+  },
+  cloudCooldown: {
+    fr: "Rendre dans le cloud à nouveau dans {seconds} s.",
+    en: "Render in the cloud again in {seconds} s.",
+  },
+  cloudTooManyJobs: {
+    fr: "Trop de rendus cette heure-ci, réessaie dans {time}.",
+    en: "Too many renders this hour, try again in {time}.",
+  },
+  cloudTooManyCancels: {
+    fr: "Trop d'annulations cette heure-ci, réessaie dans {time}.",
+    en: "Too many cancellations this hour, try again in {time}.",
+  },
+  aMoment: { fr: "un moment", en: "a while" },
+  cloudDailyBudget: {
+    fr: "Le rendu cloud est en pause jusqu'à demain. Tu peux rendre sur ta machine.",
+    en: "Cloud rendering is paused until tomorrow. You can render on your computer.",
+  },
+  cloudCancelledFree: {
+    fr: "Rendu dans le cloud annulé pendant l'envoi, rien n'a été débité.",
+    en: "Cloud render cancelled during the upload, nothing was charged.",
+  },
   phaseUpload: { fr: "Envoi du clip", en: "Uploading the clip" },
   phaseQueued: { fr: "En file d'attente", en: "Queued" },
   phaseRender: { fr: "Calcul dans le cloud", en: "Rendering in the cloud" },
@@ -261,8 +296,8 @@ const TEXTS = {
     en: "{phase} · {percent}% · about {time} left",
   },
   cloudCancelled: {
-    fr: "Rendu dans le cloud annulé. Les crédits sont rendus, sauf la part déjà calculée.",
-    en: "Cloud render cancelled. Credits are refunded, except for the part already rendered.",
+    fr: "Rendu dans le cloud annulé : {credits} crédits débités au moins, une machine de calcul avait été demandée.",
+    en: "Cloud render cancelled: at least {credits} credits charged, a render machine had been requested.",
   },
   cloudFailedRefunded: {
     fr: "Le rendu dans le cloud a échoué ({message}). Tes crédits sont rendus.",
@@ -313,6 +348,13 @@ export function formatDuration(seconds: number): string {
 /** Nombre entier lisible, séparateur de milliers de la langue (« 3 600 », « 3,600 »). */
 export function formatCount(value: number): string {
   return new Intl.NumberFormat(french ? "fr-FR" : "en-US").format(Math.round(value));
+}
+
+/** Temps écoulé en minutes et secondes : « 00:07 », « 02:05 ». */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 }
 
 /** Taille de fichier lisible : « 820 Mo », « 9,8 Go ». */

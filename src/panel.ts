@@ -4,7 +4,7 @@
 // rendu à la logique (`bobine.post`), qui le mène même si le panneau se ferme ; la carte « En
 // cours » le suit et l'annule, même sans clip sélectionné. Dessous, « Rendre dans le cloud » avec
 // le prix et la durée annoncés par Bobine (`cloud.render.estimate`) : mis en avant seulement si le
-// rendu local est long ou le GPU logiciel ; le premier envoi demande l'accord de l'utilisateur.
+// rendu local est long ou le GPU logiciel. L'accord pour le cloud se donne une fois, dans le compte.
 import {
   activeSequence,
   applyTheme,
@@ -19,9 +19,14 @@ import {
   cloudHost,
   cloudRequest,
   cloudUnsupported,
+  cooldownLeft,
+  LOCAL_AFTER_QUEUED_S,
+  MIN_CREDITS,
+  minCredits,
 } from "./cloud";
 import {
   formatBytes,
+  formatClock,
   formatCount,
   formatDuration,
   formatNumber,
@@ -58,8 +63,11 @@ import {
   PRESETS,
   type PresetId,
   presetOf,
+  queuedFor,
+  type Retry,
   remaining,
   sequenceWidth,
+  stopCost,
   widthShortcuts,
 } from "./options";
 import { secondsPerSource } from "./render";
@@ -88,10 +96,11 @@ const LABELS: [string, TextKey][] = [
   ["job-title", "jobTitle"],
   ["job-cancel", "jobCancel"],
   ["cloud-run", "cloudRun"],
-  ["consent-title", "consentTitle"],
-  ["consent-privacy", "consentPrivacy"],
-  ["consent-back", "consentBack"],
-  ["consent-accept", "consentAccept"],
+  ["job-local", "jobLocal"],
+  ["confirm-no", "cancelConfirmNo"],
+  ["retry-run", "retryRun"],
+  ["retry-dismiss", "retryDismiss"],
+  ["retry-text", "cloudNoCapacity"],
 ];
 for (const [id, key] of LABELS) $(id).textContent = say(key);
 
@@ -477,10 +486,10 @@ const cloud = cloudHost(bobine);
 const offers = new Map<string, CloudOffer>();
 /** `false` : Bobine trop ancienne ou permission refusée, le choix n'est plus montré. */
 let cloudSupported = true;
-/** Envoi au cloud déjà accepté (la logique le garde pendant la session de Bobine). */
-let consented = false;
-let consentOpen = false;
+/** Après une annulation dans le cloud, « Rendre dans le cloud » attend cet instant (ms). */
+let cooldownUntil = 0;
 let cloudTimer: ReturnType<typeof setTimeout> | undefined;
+let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Demande au cloud pour ces réglages et sa clé de cache, ou l'offre déjà connue (refus local). */
 function cloudTarget(c: Current, o: Options): { key: string; offer?: CloudOffer } {
@@ -514,7 +523,8 @@ function scheduleCloudEstimate(): void {
 const localSummaryEl = $<HTMLElement>("local-summary");
 const cloudTextEl = $<HTMLElement>("cloud-text");
 const cloudRunEl = $<HTMLButtonElement>("cloud-run");
-const consentEl = $<HTMLElement>("consent");
+/** Minimum débité annoncé par l'estimation montrée (envoyé avec la demande de rendu cloud). */
+let shownMinCredits = MIN_CREDITS;
 
 function drawCloud(
   c: Current,
@@ -527,11 +537,14 @@ function drawCloud(
   const offer: CloudOffer = !cloudSupported
     ? { state: "unsupported" }
     : (target.offer ?? offers.get(target.key) ?? { state: "measuring" });
+  const wait = cooldownLeft(cooldownUntil, Date.now());
   const choice = cloudChoice(
     offer,
     { seconds: localSeconds, software },
     { duration: formatDuration, count: formatCount },
+    wait,
   );
+  shownMinCredits = offer.state === "ready" ? minCredits(offer.estimate) : MIN_CREDITS;
   // Réglages refusés même en local : le cloud n'a rien à proposer de plus.
   const shown = choice.shown && !refused;
   cloudTextEl.hidden = !shown;
@@ -542,39 +555,26 @@ function drawCloud(
   }
   cloudTextEl.textContent = say(choice.text, choice.values);
   cloudRunEl.disabled = busy || !choice.enabled;
+  cloudRunEl.title = wait > 0 ? say("cloudCooldown", { seconds: wait }) : "";
   // Mis en avant : le cloud prend l'allure du bouton principal, le local passe en second.
   const prominent = shown && choice.prominent;
   runEl.className = prominent ? "secondary" : "primary";
   cloudRunEl.className = prominent ? "primary" : "secondary";
-  const open = shown && consentOpen && choice.enabled && !busy && offer.state === "ready";
-  consentEl.hidden = !open;
-  if (open && offer.state === "ready") {
-    $("consent-text").textContent = say("consentText", {
-      credits: formatCount(offer.estimate.credits),
-    });
-  }
-}
-
-function sendCloud(consent: boolean): void {
-  if (!current || !options || busy) return;
-  consentOpen = false;
-  draw();
-  bobine
-    .post({ type: "cloud", clip: current.found.clip.id, options, consent })
-    .catch(() => undefined);
+  // Décompte de l'attente après une annulation, une fois par seconde.
+  clearTimeout(cooldownTimer);
+  if (wait > 0) cooldownTimer = setTimeout(draw, 1000);
 }
 
 cloudRunEl.addEventListener("click", () => {
-  if (consented) return sendCloud(false);
-  consentOpen = true;
-  draw();
-  $<HTMLButtonElement>("consent-accept").focus();
-});
-$("consent-accept").addEventListener("click", () => sendCloud(true));
-$("consent-back").addEventListener("click", () => {
-  consentOpen = false;
-  draw();
-  cloudRunEl.focus();
+  if (!current || !options || busy) return;
+  bobine
+    .post({
+      type: "cloud",
+      clip: current.found.clip.id,
+      options,
+      min_credits: shownMinCredits,
+    })
+    .catch(() => undefined);
 });
 
 function change(next: Options): void {
@@ -643,13 +643,25 @@ runEl.addEventListener("click", () => {
 const jobEl = $<HTMLElement>("job");
 const jobBar = $<HTMLElement>("job-bar");
 const jobCancel = $<HTMLButtonElement>("job-cancel");
+const jobLocal = $<HTMLButtonElement>("job-local");
+const confirmEl = $<HTMLElement>("confirm");
+const confirmYes = $<HTMLButtonElement>("confirm-yes");
+const retryEl = $<HTMLElement>("retry");
 let jobTimer: ReturnType<typeof setInterval> | undefined;
+/** Arrêt payant à confirmer dans la carte : annuler, ou passer sur la machine. */
+let confirming: "cancel" | "local" | null = null;
+/** Rendu cloud abandonné faute de machine libre, à refaire sur la machine. */
+let retry: Retry | null = null;
 
 /** Carte du rendu en cours, même sans clip sélectionné ; le temps restant suit chaque seconde. */
 function drawJob(): void {
   jobEl.hidden = job === null;
+  retryEl.hidden = retry === null || busy;
   clearInterval(jobTimer);
-  if (!job) return;
+  if (!job) {
+    confirming = null;
+    return;
+  }
   jobTimer = setInterval(drawJob, 1000);
   const name = $<HTMLElement>("job-name");
   name.textContent = job.name;
@@ -661,9 +673,12 @@ function drawJob(): void {
   $("job-fill").style.transform = known ? `scaleX(${job.progress})` : "";
   if (known) jobBar.setAttribute("aria-valuenow", String(percent));
   else jobBar.removeAttribute("aria-valuenow");
-  const left = remaining(job, Date.now());
+  const now = Date.now();
+  const left = remaining(job, now);
+  const queued = queuedFor(job, now);
   const status = $("job-status");
   if (job.cancelling) status.textContent = say("jobCancelling");
+  else if (queued !== null) status.textContent = say("jobQueued", { time: formatClock(queued) });
   else if (job.cloud) {
     const phase = say(PHASE_TEXT[job.cloud.phase]);
     status.textContent =
@@ -677,14 +692,65 @@ function drawJob(): void {
         ? say("jobPercent", { percent })
         : say("jobLeft", { percent, time: formatDuration(left) });
   }
-  jobCancel.disabled = job.cancelling;
+  // La machine de calcul a été trouvée entre-temps : passer sur la machine ne se propose plus.
+  const canLeave = queued !== null && queued >= LOCAL_AFTER_QUEUED_S && !job.cancelling;
+  if (confirming === "local" && !canLeave) confirming = null;
+  const cost = stopCost(job);
+  if (job.cancelling || cost === null) confirming = null;
+  jobLocal.hidden = !canLeave || confirming !== null;
+  confirmEl.hidden = confirming === null;
+  if (confirming !== null && cost !== null) {
+    const credits = formatCount(cost);
+    $("confirm-text").textContent = say(
+      confirming === "cancel" ? "cancelConfirm" : "localConfirm",
+      { credits },
+    );
+    confirmYes.textContent = say(confirming === "cancel" ? "cancelConfirmYes" : "retryRun");
+  }
+  jobCancel.disabled = job.cancelling || confirming !== null;
 }
 
-jobCancel.addEventListener("click", () => {
+/** Demande à la logique d'arrêter le rendu (`cancel`) ou de passer sur la machine (`local`). */
+function stopJob(type: "cancel" | "local"): void {
   if (!job || job.cancelling) return;
+  confirming = null;
   job = { ...job, cancelling: true };
   drawJob();
-  void bobine.post({ type: "cancel" }).catch(() => undefined);
+  void bobine.post({ type }).catch(() => undefined);
+}
+
+/** Envoi du clip en cours ou rendu local : l'arrêt est gratuit, sans confirmation. */
+function askStop(type: "cancel" | "local"): void {
+  if (!job || job.cancelling) return;
+  if (stopCost(job) === null) {
+    stopJob(type);
+    return;
+  }
+  confirming = type;
+  drawJob();
+  confirmYes.focus();
+}
+
+jobCancel.addEventListener("click", () => askStop("cancel"));
+jobLocal.addEventListener("click", () => askStop("local"));
+confirmYes.addEventListener("click", () => {
+  if (confirming) stopJob(confirming);
+});
+$("confirm-no").addEventListener("click", () => {
+  confirming = null;
+  drawJob();
+  jobCancel.focus();
+});
+$("retry-run").addEventListener("click", () => {
+  if (!retry || busy) return;
+  void bobine.post({ type: "run", clip: retry.clip, options: retry.options }).catch(() => {
+    hintEl.textContent = say("hintOldBobine");
+  });
+});
+$("retry-dismiss").addEventListener("click", () => {
+  retry = null;
+  drawJob();
+  void bobine.post({ type: "dismiss" }).catch(() => undefined);
 });
 
 // ── Événements de Bobine ─────────────────────────────────────────────────────────────────────
@@ -706,7 +772,8 @@ bobine.on("message", (data) => {
   if (busy && !message.busy) offers.clear();
   busy = message.busy;
   job = message.job;
-  consented = message.consented;
+  retry = message.retry;
+  cooldownUntil = message.cooldown;
   draw();
 });
 

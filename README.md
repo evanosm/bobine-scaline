@@ -88,17 +88,25 @@ machine.
   payante (Starter ou plus).
 - **Effacement** : le clip envoyé et le résultat sont effacés des serveurs sous 24 h. Détails :
   [genez.app/confidentialite](https://genez.app/confidentialite).
-- **Échec ou annulation** : un échec rend les crédits (le message le dit) ; une annulation rend tout si le calcul n'a
-  pas commencé, sinon débite la part déjà calculée.
-- **Accord** : le premier envoi demande l'accord de l'utilisateur (ce qui part, l'effacement, le prix). L'iframe du
-  plugin n'a pas de stockage durable : l'accord vaut pour la session de Bobine.
+- **Échec ou annulation** : un échec rend les crédits (le message le dit). Annuler pendant l'envoi du clip est gratuit ;
+  dès qu'une machine de calcul est demandée (file d'attente ou calcul), annuler débite un minimum (`min_credits` de
+  l'estimation, 3 crédits sinon) et le panneau le fait confirmer. Après une annulation, « Rendre dans le cloud »
+  attend 30 s.
+- **Attente d'une machine** : en file, la carte « En cours » affiche « En attente d'une machine de calcul… » et le temps
+  écoulé ; après 2 min, « Rendre sur ma machine à la place » annule la tâche (coût confirmé) et lance le même rendu en
+  local. Sans machine libre après 10 min, le serveur abandonne (`no_capacity`, rien n'est débité) et le panneau propose
+  « Rendre sur ma machine ».
+- **Accord** : il se donne une fois, à la création du compte. Un compte sans accord voit « Accepte les conditions dans
+  ton compte pour rendre dans le cloud. » (refus `consent` de l'estimation ou `consent_required` de `start`).
 
 Le rendu cloud suit le même chemin que le local : il part de la logique du plugin (`bobine.post`) et continue si le
 panneau se ferme. La carte « En cours » montre la phase (envoi du clip, file d'attente, calcul, téléchargement,
 import), la progression, le temps restant annoncé par Bobine et le bouton Annuler (`cloud.render.cancel`). À la fin,
 la même proposition qu'en local : « Remplacer le média du clip », plus la vitesse divisée par le facteur pour un
 ralenti (`SetClipSpeed`). Refus montrés sous le bouton : compte non connecté, crédits insuffisants, clip trop long
-(10 min) ou trop large (4096 px), offre Gratuite (le cloud demande Starter ou plus), hors ligne.
+(10 min) ou trop large (4096 px), offre Gratuite (le cloud demande Starter ou plus), hors ligne, compte sans accord,
+trop de rendus ou d'annulations cette heure-ci (avec le délai avant de réessayer), rendu cloud en pause jusqu'au
+lendemain.
 
 ```
 panneau                         logique du plugin              Bobine

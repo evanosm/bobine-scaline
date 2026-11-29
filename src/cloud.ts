@@ -13,14 +13,24 @@ import {
   type CloudProgress,
   type CloudRenderRequest,
 } from "@bobine/plugin-sdk";
-import type { TextKey } from "./i18n";
+import { say, type TextKey } from "./i18n";
 import { fpsOf, targetRate } from "./model";
 import { type Facts, type Options, outcome } from "./options";
 
 export type { CloudDone, CloudEstimate, CloudFailed, CloudPhase, CloudProgress };
 
-/** Pourquoi le cloud refuse un rendu (`available: false`). */
-export type CloudReason = NonNullable<CloudEstimate["reason"]>;
+/**
+ * Pourquoi le cloud refuse un rendu (`available: false`). Nommés par le SDK 0.8.1 seulement (le
+ * plugin compile avec 0.8.0) : `consent` (le compte n'a pas accepté les conditions, l'accord se
+ * donne une fois dans le compte), `too_many_jobs` et `too_many_cancels` (avec `retry_after`),
+ * `daily_budget` (pause jusqu'au lendemain). Une raison inconnue reste « indisponible ».
+ */
+export type CloudReason =
+  | NonNullable<CloudEstimate["reason"]>
+  | "consent"
+  | "too_many_jobs"
+  | "too_many_cancels"
+  | "daily_budget";
 
 /** Les deux opérations de Scaline (agrandissement, images intermédiaires). */
 export type CloudRequest = Extract<
@@ -108,12 +118,65 @@ const REASONS: Record<CloudReason, TextKey> = {
   too_large: "cloudTooLarge",
   offline: "cloudOffline",
   plan: "cloudPlan",
+  consent: "cloudConsent",
+  too_many_jobs: "cloudTooManyJobs",
+  too_many_cancels: "cloudTooManyCancels",
+  daily_budget: "cloudDailyBudget",
 };
+
+/** Raisons d'un refus et codes d'erreur de `cloud.render.start` qui ont leur propre texte. */
+const REFUSALS: Record<string, TextKey> = { ...REASONS, consent_required: "cloudConsent" };
 
 /** Raison d'un refus (estimation ou erreur de `start`) → texte ; un code inconnu reste générique. */
 export function reasonText(reason: string | undefined): TextKey {
-  return (reason && REASONS[reason as CloudReason]) || "cloudUnavailable";
+  return (reason && Object.hasOwn(REFUSALS, reason) && REFUSALS[reason]) || "cloudUnavailable";
 }
+
+/**
+ * Secondes avant de pouvoir réessayer (`too_many_jobs`, `too_many_cancels`) : `retry_after` de
+ * l'estimation, ou de `BobineError.data` (SDK 0.8.1) pour un refus de `start` ; `null` si inconnu.
+ */
+export function retryAfter(source: unknown): number | null {
+  if (typeof source !== "object" || source === null) return null;
+  const s = source as { retry_after?: unknown; data?: { retry_after?: unknown } };
+  const value = s.retry_after ?? s.data?.retry_after;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Texte d'un refus (estimation ou erreur de `start`) et ses valeurs, dont le délai avant de réessayer. */
+export function refusal(
+  reason: string | undefined,
+  source: unknown,
+  duration: (seconds: number) => string,
+): { text: TextKey; values: Record<string, string> } {
+  const wait = retryAfter(source);
+  return { text: reasonText(reason), values: { time: wait ? duration(wait) : say("aMoment") } };
+}
+
+/** Crédits débités au moins dès qu'une machine de calcul est demandée (même annulé). */
+export const MIN_CREDITS = 3;
+
+/** `min_credits` de l'estimation (SDK 0.8.1), 3 sinon. */
+export function minCredits(estimate: CloudEstimate): number {
+  const value = (estimate as { min_credits?: unknown }).min_credits;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : MIN_CREDITS;
+}
+
+/** Après une annulation, « Rendre dans le cloud » attend 30 s (pas d'annulations en boucle). */
+export const CLOUD_COOLDOWN_S = 30;
+
+/** Secondes d'attente restantes avant de relancer un rendu cloud (0 : possible tout de suite). */
+export function cooldownLeft(until: number, now: number): number {
+  return Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+/** Le serveur a abandonné faute de machine de calcul libre (10 min d'attente) : rien n'est débité. */
+export function noCapacity(error: unknown): boolean {
+  return error instanceof CloudFailure && error.failed.code === "no_capacity";
+}
+
+/** Attente d'une machine de calcul au-delà de laquelle le rendu sur la machine est proposé. */
+export const LOCAL_AFTER_QUEUED_S = 120;
 
 /** Ce que le panneau sait du cloud pour le clip et les réglages montrés. */
 export type CloudOffer =
@@ -134,12 +197,14 @@ export type CloudChoice = {
 
 /**
  * Décide l'allure du choix « Rendre dans le cloud » d'après l'estimation du cloud et le temps du
- * rendu local (`null` tant que le GPU n'est pas mesuré). `format` rend les durées et nombres lisibles.
+ * rendu local (`null` tant que le GPU n'est pas mesuré). `format` rend les durées et nombres lisibles ;
+ * `cooldown` : secondes d'attente après une annulation (bouton inactif, décompte affiché).
  */
 export function cloudChoice(
   offer: CloudOffer,
   local: { seconds: number | null; software: boolean },
   format: { duration(seconds: number): string; count(value: number): string },
+  cooldown = 0,
 ): CloudChoice {
   const prominent = preferCloud(local.seconds, local.software);
   const base = { shown: true, prominent, enabled: false, values: {} };
@@ -154,6 +219,9 @@ export function cloudChoice(
       return { ...base, prominent: false, text: offer.text };
   }
   const e = offer.estimate;
+  if (e.available && cooldown > 0) {
+    return { ...base, text: "cloudCooldown", values: { seconds: cooldown } };
+  }
   if (e.available) {
     return {
       ...base,
@@ -162,10 +230,15 @@ export function cloudChoice(
       values: { time: format.duration(e.eta_s), credits: format.count(e.credits) },
     };
   }
+  const refused = refusal(e.reason, e, format.duration);
   return {
     ...base,
-    text: reasonText(e.reason),
-    values: { credits: format.count(e.credits), left: format.count(e.credits_left) },
+    text: refused.text,
+    values: {
+      ...refused.values,
+      credits: format.count(e.credits),
+      left: format.count(e.credits_left),
+    },
   };
 }
 
@@ -196,11 +269,27 @@ export class CloudCancelled extends Error {
   }
 }
 
+/** Tâche retirée de la file du cloud pour rendre sur la machine (rien n'a été calculé ni débité). */
+export class CloudToLocal extends Error {
+  constructor() {
+    super("the cloud render left the queue for a local render");
+    this.name = "CloudToLocal";
+  }
+}
+
 export type CloudRun = {
-  /** Résultat (`cloud.done`) ; rejette avec `CloudFailure`, `CloudCancelled` ou l'erreur de `start`. */
+  /**
+   * Résultat (`cloud.done`) ; rejette avec `CloudFailure`, `CloudCancelled`, `CloudToLocal` ou
+   * l'erreur de `start`.
+   */
   done: Promise<CloudDone>;
   /** Annule la tâche (même avant que Bobine ait rendu son id). */
   cancel(): Promise<void>;
+  /**
+   * Annule la tâche pour rendre sur la machine, seulement tant qu'elle attend une machine de calcul
+   * (phase `queued`) : `false` si le calcul a déjà commencé (ou rien à annuler).
+   */
+  toLocal(): Promise<boolean>;
 };
 
 /**
@@ -213,7 +302,9 @@ export function runInCloud(
   onProgress: (event: CloudProgress) => void,
 ): CloudRun {
   let job: string | null = null;
-  let cancelled = false;
+  let phase: CloudPhase | null = null;
+  /** Arrêt demandé par l'utilisateur : l'erreur que `done` rendra. */
+  let stopped: (() => Error) | null = null;
   let settled = false;
   const early: { job: string; apply: () => void }[] = [];
   const offs: (() => void)[] = [];
@@ -237,11 +328,16 @@ export function runInCloud(
   };
 
   offs.push(
-    host.onProgress((event) => forJob(event.job, () => onProgress(event))),
+    host.onProgress((event) =>
+      forJob(event.job, () => {
+        phase = event.phase;
+        onProgress(event);
+      }),
+    ),
     host.onDone((event) => forJob(event.job, () => settle(() => resolveDone(event)))),
     host.onFailed((event) =>
       forJob(event.job, () =>
-        settle(() => rejectDone(cancelled ? new CloudCancelled() : new CloudFailure(event))),
+        settle(() => rejectDone(stopped ? stopped() : new CloudFailure(event))),
       ),
     ),
   );
@@ -249,24 +345,33 @@ export function runInCloud(
   host.start(request).then(
     async (started) => {
       job = started.job;
-      if (cancelled) {
+      if (stopped) {
         await host.cancel(job).catch(() => undefined);
         return;
       }
       for (const event of early.splice(0)) if (event.job === job) event.apply();
     },
-    (error: unknown) => settle(() => rejectDone(cancelled ? new CloudCancelled() : error)),
+    (error: unknown) => settle(() => rejectDone(stopped ? stopped() : error)),
   );
+
+  const stop = async (error: () => Error) => {
+    stopped = error;
+    // Bobine arrête le suivi et le serveur rembourse ce qui n'a pas été calculé ; le plugin
+    // n'attend pas la confirmation pour rendre la main.
+    if (job !== null) await host.cancel(job).catch(() => undefined);
+    settle(() => rejectDone(error()));
+  };
 
   return {
     done,
     async cancel() {
-      if (cancelled || settled) return;
-      cancelled = true;
-      // Bobine arrête le suivi et le serveur rembourse ce qui n'a pas été calculé ; le plugin
-      // n'attend pas la confirmation pour rendre la main.
-      if (job !== null) await host.cancel(job).catch(() => undefined);
-      settle(() => rejectDone(new CloudCancelled()));
+      if (stopped || settled) return;
+      await stop(() => new CloudCancelled());
+    },
+    async toLocal() {
+      if (stopped || settled || phase !== "queued") return false;
+      await stop(() => new CloudToLocal());
+      return true;
     },
   };
 }

@@ -209,40 +209,102 @@ export type Job = {
   cloud?: CloudState;
 };
 
-export type CloudState = { phase: CloudPhase; eta_s: number | null; at: number };
+/**
+ * Rendu cloud : phase, temps restant annoncé par Bobine et instant de l'annonce (ms) ; `queued_at` :
+ * début de l'attente d'une machine de calcul (phase `queued`) ; `min_credits` : crédits débités
+ * au moins dès qu'une machine est demandée, même si le rendu est annulé.
+ */
+export type CloudState = {
+  phase: CloudPhase;
+  eta_s: number | null;
+  at: number;
+  queued_at?: number;
+  min_credits: number;
+};
 
 const PHASES: CloudPhase[] = ["upload", "queued", "render", "download", "import"];
+
+/** État suivant d'après un `cloud.progress` reçu à `now` ; le début de l'attente est gardé. */
+export function nextCloudState(
+  previous: CloudState,
+  progress: { phase: CloudPhase; eta_s: number | null },
+  now: number,
+): CloudState {
+  const state = {
+    phase: progress.phase,
+    eta_s: progress.eta_s,
+    at: now,
+    min_credits: previous.min_credits,
+  };
+  if (progress.phase !== "queued") return state;
+  return { ...state, queued_at: previous.queued_at ?? now };
+}
+
+/** Secondes passées à attendre une machine de calcul, ou `null` hors de la file. */
+export function queuedFor(job: Job, now: number): number | null {
+  const cloud = job.cloud;
+  if (cloud?.phase !== "queued" || cloud.queued_at === undefined) return null;
+  return Math.max(0, (now - cloud.queued_at) / 1000);
+}
+
+/**
+ * Crédits débités si le rendu cloud s'arrête maintenant (annulé ou passé sur la machine), ou `null`
+ * si c'est gratuit : rendu local, ou clip encore en cours d'envoi (aucune machine demandée).
+ */
+export function stopCost(job: Job): number | null {
+  if (!job.cloud || job.cloud.phase === "upload") return null;
+  return job.cloud.min_credits;
+}
+
+/** Rendu à refaire sur la machine (le cloud n'avait aucune machine libre) : clip et réglages. */
+export type Retry = { clip: string; options: Options };
 
 /** Messages entre le panneau et la logique (`bobine.post`). */
 export type PanelMessage =
   | { type: "hello" }
   | { type: "run"; clip: string; options: Options }
-  /** Rendu dans le cloud ; `consent` : l'utilisateur vient d'accepter l'envoi du clip. */
-  | { type: "cloud"; clip: string; options: Options; consent: boolean }
+  /** Rendu dans le cloud ; `min_credits` : minimum débité annoncé par l'estimation. */
+  | { type: "cloud"; clip: string; options: Options; min_credits: number }
   | { type: "cancel" }
-  /** `consented` : l'envoi au cloud a déjà été accepté (pendant cette session de Bobine). */
-  | { type: "status"; busy: boolean; job: Job | null; consented: boolean };
+  /** Quitter la file du cloud pour rendre sur la machine. */
+  | { type: "local" }
+  /** Fermer la proposition de rendre sur la machine. */
+  | { type: "dismiss" }
+  /**
+   * `retry` : rendu cloud à refaire en local ; `cooldown` : instant (ms, horloge de la logique)
+   * avant lequel un nouveau rendu cloud est refusé, 0 sans attente.
+   */
+  | { type: "status"; busy: boolean; job: Job | null; retry: Retry | null; cooldown: number };
 
 export function asPanelMessage(data: unknown): PanelMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const m = data as Record<string, unknown>;
-  if (m.type === "hello") return { type: "hello" };
-  if (m.type === "cancel") return { type: "cancel" };
+  if (m.type === "hello" || m.type === "cancel" || m.type === "local" || m.type === "dismiss") {
+    return { type: m.type };
+  }
   if (m.type === "status" && typeof m.busy === "boolean") {
     return {
       type: "status",
       busy: m.busy,
       job: isJob(m.job) ? m.job : null,
-      consented: m.consented === true,
+      retry: isRetry(m.retry) ? m.retry : null,
+      cooldown: typeof m.cooldown === "number" && Number.isFinite(m.cooldown) ? m.cooldown : 0,
     };
   }
-  if (m.type === "run" && typeof m.clip === "string" && isOptions(m.options)) {
-    return { type: "run", clip: m.clip, options: m.options };
-  }
-  if (m.type === "cloud" && typeof m.clip === "string" && isOptions(m.options)) {
-    return { type: "cloud", clip: m.clip, options: m.options, consent: m.consent === true };
+  if (typeof m.clip !== "string" || !isOptions(m.options)) return null;
+  if (m.type === "run") return { type: "run", clip: m.clip, options: m.options };
+  if (m.type === "cloud") {
+    const min = m.min_credits;
+    const min_credits = typeof min === "number" && Number.isFinite(min) && min >= 0 ? min : 3;
+    return { type: "cloud", clip: m.clip, options: m.options, min_credits };
   }
   return null;
+}
+
+function isRetry(value: unknown): value is Retry {
+  if (typeof value !== "object" || value === null) return false;
+  const r = value as Record<string, unknown>;
+  return typeof r.clip === "string" && isOptions(r.options);
 }
 
 function isJob(value: unknown): value is Job {
@@ -265,7 +327,9 @@ function isCloudState(value: unknown): value is CloudState {
   return (
     PHASES.includes(c.phase as CloudPhase) &&
     (c.eta_s === null || (typeof c.eta_s === "number" && Number.isFinite(c.eta_s))) &&
-    typeof c.at === "number"
+    typeof c.at === "number" &&
+    (c.queued_at === undefined || typeof c.queued_at === "number") &&
+    typeof c.min_credits === "number"
   );
 }
 

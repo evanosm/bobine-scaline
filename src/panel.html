@@ -27,6 +27,22 @@
           <span class="job-fill" id="job-fill"></span>
         </div>
         <p class="job-status" id="job-status" aria-live="polite"></p>
+        <button class="secondary job-local" id="job-local" type="button" hidden></button>
+        <fieldset class="confirm" id="confirm" aria-labelledby="confirm-text" hidden>
+          <p class="confirm-text" id="confirm-text"></p>
+          <p class="confirm-actions">
+            <button class="ghost" id="confirm-no" type="button"></button>
+            <button class="primary" id="confirm-yes" type="button"></button>
+          </p>
+        </fieldset>
+      </section>
+
+      <section class="job" id="retry" aria-labelledby="retry-text" hidden>
+        <p class="confirm-text" id="retry-text"></p>
+        <p class="confirm-actions">
+          <button class="ghost" id="retry-dismiss" type="button"></button>
+          <button class="primary" id="retry-run" type="button"></button>
+        </p>
       </section>
 
       <section class="clip" aria-live="polite">
@@ -125,15 +141,6 @@
         <button class="primary" id="run" type="button"></button>
         <p class="cloud-text" id="cloud-text" hidden></p>
         <button class="secondary" id="cloud-run" type="button" hidden></button>
-        <section class="consent" id="consent" aria-labelledby="consent-title" hidden>
-          <h2 class="consent-title" id="consent-title">Avant d'envoyer le clip</h2>
-          <p class="consent-text" id="consent-text"></p>
-          <p class="consent-text" id="consent-privacy"></p>
-          <p class="consent-actions">
-            <button class="ghost" id="consent-back" type="button"></button>
-            <button class="primary" id="consent-accept" type="button"></button>
-          </p>
-        </section>
       </footer>
     </main>
   </body>
